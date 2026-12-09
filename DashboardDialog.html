@@ -1,0 +1,1736 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>Аналитический дашборд WMS</title>
+  <script defer src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+  <!-- Подключение Mozilla PDF.js для распознавания сборочных листов WB -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <!-- Подключение SheetJS для чтения .xlsx отчётов WB -->
+  <script defer src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+  <?!= include('DashboardStyles'); ?>
+</head>
+<body>
+  <!-- Системные уведомления (Toast) -->
+  <div class="toast-container" id="toastContainer"></div>
+  <!-- Всплывающий зум фото при наведении -->
+  <div id="floatingZoomBox"><img id="floatingZoomImg" src="" alt="Превью"><div id="floatingZoomTitle"></div></div>
+  <!-- Скрытый инпут файла для PDF без блокировок проводника -->
+  <input type="file" id="pdfFileInput" style="display:none;" onchange="handlePdfFileInput(this)">
+  <!-- Скрытый инпут файла для .xlsx отчёта WB -->
+  <input type="file" id="wbXlsxFileInput" accept=".xlsx,.xls" style="display:none;" onchange="handleWbXlsxFileInput(this)">
+
+  <!-- Модальное окно подтверждения («Да» / «Нет») -->
+  <div id="modalConfirm" class="modal-backdrop">
+    <div class="modal-box">
+      <div class="modal-title" id="modalConfirmTitle">Подтверждение</div>
+      <div class="modal-desc" id="modalConfirmDesc">...</div>
+      <div class="modal-actions">
+        <button type="button" class="btn-modal btn-modal-cancel" onclick="closeConfirmModal()">Нет</button>
+        <button type="button" class="btn-modal btn-modal-confirm" id="btnModalConfirmYes">Да</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Модальное окно просмотра фото товара (для сенсорных экранов) -->
+  <div id="modalPhotoPreview" class="modal-backdrop" onclick="closePhotoPreviewModal()">
+    <div class="modal-box photo-preview-modal-box" onclick="event.stopPropagation()">
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+        <span id="photoPreviewTitle" style="font-family: monospace; font-weight: 800; color: #38bdf8; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Фото</span>
+        <button type="button" class="btn-del-cart-item" onclick="closePhotoPreviewModal()" style="padding: 4px 8px; font-size: 12px;">✕</button>
+      </div>
+      <img id="photoPreviewImg" src="" alt="Фото товара" style="max-width: 100%; max-height: 65vh; object-fit: contain; border-radius: 8px; background: #070b14; display: block; margin: 0 auto;" />
+    </div>
+  </div>
+
+  <!-- Модальное окно добавления прямых отгрузок -->
+  <div id="modalDirectShipment" class="modal-backdrop">
+    <div class="modal-box ds-modal-box" onclick="event.stopPropagation()">
+      <div class="ds-modal-header">
+        <div class="modal-title" id="dsModalTitle" style="margin-bottom: 0;">Добавить прямую отгрузку</div>
+        <button type="button" class="btn-del-cart-item" onclick="closeDirectShipmentModal()" style="padding: 4px 8px; font-size: 12px;">✕</button>
+      </div>
+
+      <!-- Общие опциональные поля поставки -->
+      <div class="log-grid log-grid-2" style="margin-bottom: 8px;">
+        <div class="log-field-group">
+          <label class="log-field-lbl">Склад назначения</label>
+          <input type="text" id="dsModalWarehouse" class="log-input" value="Климовск" placeholder="Климовск">
+        </div>
+        <div class="log-field-group">
+          <label class="log-field-lbl">Номер поставки (необязательно)</label>
+          <input type="text" id="dsModalSupplyNum" class="log-input" placeholder="ORDER-... / FBO-...">
+        </div>
+      </div>
+
+      <!-- Список позиций (Дата + Артикул + Кол-во) -->
+      <div class="ds-modal-rows-list" id="dsModalRowsList"></div>
+
+      <button type="button" class="btn-ds-add-row" onclick="addDirectShipmentModalRow()">+ Добавить ещё</button>
+
+      <div class="ds-modal-footer">
+        <div style="font-size: 11px; color: var(--text-muted);" id="dsModalSummaryLbl">
+          Позиций: <b style="color:#fff;">0</b> | Всего: <b style="color:#38bdf8;">0 шт.</b>
+        </div>
+        <div style="display: flex; gap: 8px;">
+          <button type="button" class="btn-modal btn-modal-cancel" onclick="closeDirectShipmentModal()">Отмена</button>
+          <button type="button" class="btn-modal btn-modal-confirm" id="btnDsModalSubmit" onclick="submitDirectShipmentsModal()">Подтвердить</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Модальное окно создания / редактирования контрагента -->
+  <div id="modalContractor" class="modal-backdrop">
+    <div class="modal-box ctr-modal-box" onclick="event.stopPropagation()">
+      <div class="ds-modal-header">
+        <div class="modal-title" id="ctrModalTitle" style="margin-bottom: 0;">Новый контрагент</div>
+        <button type="button" class="btn-del-cart-item" onclick="closeContractorModal()" style="padding: 4px 8px; font-size: 12px;">✕</button>
+      </div>
+
+      <input type="hidden" id="ctrFormId" value="">
+
+      <div class="ctr-modal-body">
+        <!-- 1. Основные сведения -->
+        <div class="ctr-section-box">
+          <div class="ctr-section-hdr">1. Основные сведения</div>
+          <div class="log-grid log-grid-3">
+            <div class="log-field-group">
+              <label class="log-field-lbl"><span>Роль / Категория <span class="log-req">*</span></span></label>
+              <select id="ctrFormRole" class="log-select" onchange="onContractorRoleFormChange()">
+                <option value="Перевозчик">Перевозчик</option>
+                <option value="Водитель">Водитель</option>
+                <option value="Поставщик">Поставщик</option>
+                <option value="Клиент">Клиент</option>
+                <option value="Кладовщик">Кладовщик</option>
+                <option value="Сотрудник">Сотрудник</option>
+                <option value="Склад FBS">Склад FBS</option>
+                <option value="Наша компания">Наша компания</option>
+              </select>
+            </div>
+            <div class="log-field-group">
+              <label class="log-field-lbl">Тип контрагента</label>
+              <select id="ctrFormType" class="log-select">
+                <option value="Юр. лицо">Юр. лицо</option>
+                <option value="ИП">ИП</option>
+                <option value="Физ. лицо">Физ. лицо</option>
+              </select>
+            </div>
+            <div class="log-field-group">
+              <label class="log-field-lbl">Статус</label>
+              <select id="ctrFormStatus" class="log-select">
+                <option value="Активен">Активен</option>
+                <option value="Неактивен">Неактивен</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="log-grid log-grid-2" style="margin-top: 8px;">
+            <div class="log-field-group">
+              <label class="log-field-lbl"><span>Наименование / ФИО <span class="log-req">*</span></span></label>
+              <input type="text" id="ctrFormName" class="log-input" placeholder="ООО «...» или ФИО">
+            </div>
+            <div class="log-field-group">
+              <label class="log-field-lbl">Принадлежность к Компании</label>
+              <input type="text" list="ctrCompaniesDatalist" id="ctrFormAffiliation" class="log-input" placeholder="Для водителя / сотрудника...">
+              <datalist id="ctrCompaniesDatalist"></datalist>
+            </div>
+          </div>
+
+          <div class="log-field-group" style="margin-top: 8px;">
+            <label class="log-field-lbl">Примечание</label>
+            <input type="text" id="ctrFormNote" class="log-input" placeholder="Тарифы, специфика, комментарий...">
+          </div>
+        </div>
+
+        <!-- 2. Контакты и адреса -->
+        <div class="ctr-section-box">
+          <div class="ctr-section-hdr">2. Контакты и адреса</div>
+          <div class="log-grid log-grid-2">
+            <div class="log-field-group">
+              <label class="log-field-lbl">Телефон</label>
+              <input type="text" id="ctrFormPhone" class="log-input" placeholder="+7 (999) 000-00-00">
+            </div>
+            <div class="log-field-group">
+              <label class="log-field-lbl">Email</label>
+              <input type="text" id="ctrFormEmail" class="log-input" placeholder="mail@example.ru">
+            </div>
+          </div>
+          <div class="log-field-group" style="margin-top: 8px;">
+            <label class="log-field-lbl">Юридический / Фактический адрес (столбец M)</label>
+            <input type="text" id="ctrFormAddress" class="log-input" placeholder="Индекс, область, город, улица, дом">
+          </div>
+          <div class="log-field-group" id="ctrFormWhAddrGroup" style="margin-top: 8px;">
+            <label class="log-field-lbl">Адрес склада погрузки (столбец W)</label>
+            <input type="text" id="ctrFormWarehouseAddress" class="log-input" placeholder="Фактический адрес склада для забора груза">
+          </div>
+        </div>
+
+        <!-- 3. Данные водителя (показывается для роли Водитель) -->
+        <div class="ctr-section-box" id="ctrDriverSection" style="display: none;">
+          <div class="ctr-section-hdr">3. Транспорт и паспорт водителя</div>
+          <div class="log-grid log-grid-2">
+            <div class="log-field-group">
+              <label class="log-field-lbl">Автомобиль (Марка / Госномер)</label>
+              <input type="text" id="ctrFormVehicle" class="log-input" placeholder="Газель NEXT А123БВ 152">
+            </div>
+            <div class="log-field-group">
+              <label class="log-field-lbl">Паспортные данные</label>
+              <input type="text" id="ctrFormPassport" class="log-input" placeholder="Серия, номер, кем и когда выдан">
+            </div>
+          </div>
+        </div>
+
+        <!-- 4. Реквизиты и договор (для Юр. лиц и ИП) -->
+        <div class="ctr-section-box" id="ctrRequisitesSection">
+          <div class="ctr-section-hdr">4. Банковские реквизиты и договор</div>
+          <div class="log-grid log-grid-3">
+            <div class="log-field-group">
+              <label class="log-field-lbl">ИНН</label>
+              <input type="text" id="ctrFormInn" class="log-input">
+            </div>
+            <div class="log-field-group">
+              <label class="log-field-lbl">ОГРН / ОГРНИП</label>
+              <input type="text" id="ctrFormOgrn" class="log-input">
+            </div>
+            <div class="log-field-group">
+              <label class="log-field-lbl">КПП</label>
+              <input type="text" id="ctrFormKpp" class="log-input">
+            </div>
+          </div>
+          <div class="log-grid log-grid-2" style="margin-top: 8px;">
+            <div class="log-field-group">
+              <label class="log-field-lbl">Банк</label>
+              <input type="text" id="ctrFormBank" class="log-input">
+            </div>
+            <div class="log-field-group">
+              <label class="log-field-lbl">БИК</label>
+              <input type="text" id="ctrFormBik" class="log-input">
+            </div>
+          </div>
+          <div class="log-grid log-grid-2" style="margin-top: 8px;">
+            <div class="log-field-group">
+              <label class="log-field-lbl">Расчетный счет (р/с)</label>
+              <input type="text" id="ctrFormRs" class="log-input">
+            </div>
+            <div class="log-field-group">
+              <label class="log-field-lbl">Корр. счет (к/с)</label>
+              <input type="text" id="ctrFormKs" class="log-input">
+            </div>
+          </div>
+          <div class="log-grid log-grid-3" style="margin-top: 8px;">
+            <div class="log-field-group">
+              <label class="log-field-lbl">Подписант</label>
+              <input type="text" id="ctrFormSigner" class="log-input">
+            </div>
+            <div class="log-field-group">
+              <label class="log-field-lbl">Номер договора</label>
+              <input type="text" id="ctrFormContractNum" class="log-input">
+            </div>
+            <div class="log-field-group">
+              <label class="log-field-lbl">Дата договора</label>
+              <input type="date" id="ctrFormContractDate" class="log-input">
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="ds-modal-footer" style="justify-content: flex-end;">
+        <div style="display: flex; gap: 8px;">
+          <button type="button" class="btn-modal btn-modal-cancel" onclick="closeContractorModal()">Отмена</button>
+          <button type="button" class="btn-modal btn-modal-confirm" id="btnCtrModalSubmit" onclick="submitContractorModal()">Сохранить</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Модальное окно Карточки товара (Просмотр + Редактирование + Редактор BOM) -->
+  <div id="modalSkuCard" class="modal-backdrop" onclick="closeSkuCardModal()">
+    <div class="modal-box sku-card-modal-box" onclick="event.stopPropagation()">
+      <div class="ds-modal-header">
+        <div style="display: flex; align-items: center; gap: 10px; min-width: 0; flex-wrap: wrap;">
+          <div class="modal-title" id="skuCardModalTitle" style="margin-bottom: 0; font-family: monospace; color: #38bdf8;">Карточка товара</div>
+          <span class="planner-badge blue" id="skuCardTypeBadge">—</span>
+        </div>
+        <div style="display: flex; align-items: center; gap: 6px; flex-shrink: 0;">
+          <button type="button" class="btn-ctr-edit" id="btnSkuCardBomEdit" style="display: none; border-color: rgba(56,189,248,0.45); color: #38bdf8;" onclick="toggleSkuCardBomEditMode()">Настроить BOM</button>
+          <button type="button" class="btn-ctr-edit" id="btnSkuCardToggleEdit" onclick="toggleSkuCardEditMode()">Редактировать</button>
+          <button type="button" class="btn-del-cart-item" onclick="closeSkuCardModal()" style="padding: 4px 8px; font-size: 12px;">✕</button>
+        </div>
+      </div>
+
+      <div class="ctr-modal-body" id="skuCardBody">
+        <div style="text-align: center; padding: 40px 0;">
+          <div class="wms-loader-wrap"><div class="wms-spinner"></div><span class="wms-loader-text">Загрузка карточки...</span></div>
+        </div>
+      </div>
+
+      <div class="ds-modal-footer" id="skuCardFooter" style="justify-content: flex-end; display: none;">
+        <div style="display: flex; gap: 8px;">
+          <button type="button" class="btn-modal btn-modal-cancel" onclick="toggleSkuCardEditMode(false)">Отмена</button>
+          <button type="button" class="btn-modal btn-modal-confirm" id="btnSkuCardSave" onclick="saveSkuCardEdit()">Сохранить изменения</button>
+        </div>
+      </div>
+
+      <div class="ds-modal-footer" id="skuCardBomFooter" style="justify-content: space-between; display: none;">
+        <div class="bom-cost-pill" id="bomEditorCostPill">Себестоимость: <span id="bomEditorCostVal">0 ₽</span></div>
+        <div style="display: flex; gap: 8px;">
+          <button type="button" class="btn-modal btn-modal-cancel" onclick="toggleSkuCardBomEditMode(false)">Отмена</button>
+          <button type="button" class="btn-modal btn-modal-confirm" id="btnSkuCardBomSave" onclick="saveSkuCardBom()">Сохранить BOM</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Модальное окно пошагового добавления новой номенклатуры -->
+  <div id="modalAddCatalogItem" class="modal-backdrop">
+    <div class="modal-box ctr-modal-box" onclick="event.stopPropagation()">
+      <div class="ds-modal-header">
+        <div class="modal-title" style="margin-bottom: 0;">Добавить номенклатуру</div>
+        <button type="button" class="btn-del-cart-item" onclick="closeAddCatalogModal()" style="padding: 4px 8px; font-size: 12px;">✕</button>
+      </div>
+
+      <div class="ctr-modal-body">
+        <!-- Шаг 1: Выбор Типа продукции -->
+        <div class="ctr-section-box">
+          <div class="ctr-section-hdr">1. Тип продукции</div>
+          <div class="spring-slider-track" id="addSkuTypeTrack" style="width: 100%; overflow-x: auto;">
+            <div class="spring-slider-glider" id="addSkuTypeGlider"></div>
+            <button type="button" class="spring-btn active" onclick="setAddSkuProdType('готовая продукция', this)">Готовая продукция</button>
+            <button type="button" class="spring-btn" onclick="setAddSkuProdType('Тара', this)">Тара</button>
+            <button type="button" class="spring-btn" onclick="setAddSkuProdType('Крышка', this)">Крышка</button>
+            <button type="button" class="spring-btn" onclick="setAddSkuProdType('Этикетка', this)">Этикетка</button>
+            <button type="button" class="spring-btn" onclick="setAddSkuProdType('Гофротара', this)">Гофротара</button>
+            <button type="button" class="spring-btn" onclick="setAddSkuProdType('Сырье', this)">Сырье</button>
+          </div>
+          <input type="hidden" id="addSkuProdTypeVal" value="готовая продукция">
+        </div>
+
+        <!-- Шаг 2: Основные реквизиты и классификация -->
+        <div class="ctr-section-box">
+          <div class="ctr-section-hdr">2. Основные реквизиты</div>
+          <div class="log-grid log-grid-2">
+            <div class="log-field-group">
+              <label class="log-field-lbl"><span>Артикул (SKU) <span class="log-req">*</span></span></label>
+              <input type="text" id="addSkuCode" class="log-input" placeholder="Например: gel_wash_5l_green" oninput="checkAddSkuDuplicate()">
+              <span id="addSkuDupWarn" style="display:none; font-size:10px; color:#fda4af; font-weight:700;">Артикул уже существует в каталоге!</span>
+            </div>
+            <div class="log-field-group">
+              <label class="log-field-lbl"><span>Наименование <span class="log-req">*</span></span></label>
+              <input type="text" id="addSkuName" class="log-input" placeholder="Полное название позиции">
+            </div>
+          </div>
+
+          <div class="log-grid log-grid-3" style="margin-top: 8px;">
+            <div class="log-field-group" id="addSkuKindGroup">
+              <label class="log-field-lbl">Вид ГП</label>
+              <select id="addSkuKind" class="log-select">
+                <option value="Гель для стирки">Гель для стирки</option>
+                <option value="Кондиционер для белья">Кондиционер для белья</option>
+                <option value="Пятновыводитель">Пятновыводитель</option>
+                <option value="Набор">Набор</option>
+                <option value="Прочее">Прочее</option>
+              </select>
+            </div>
+            <div class="log-field-group" id="addSkuBrandGroup">
+              <label class="log-field-lbl">Бренд</label>
+              <input type="text" list="addSkuBrandsDatalist" id="addSkuBrand" class="log-input" value="Easy Clean" placeholder="Easy Clean / ...">
+              <datalist id="addSkuBrandsDatalist"></datalist>
+            </div>
+            <div class="log-field-group" id="addSkuVolGroup">
+              <label class="log-field-lbl">Объём, л</label>
+              <input type="text" id="addSkuVolume" class="log-input" placeholder="5 / 2 / 10">
+            </div>
+          </div>
+
+          <div class="log-grid log-grid-3" style="margin-top: 8px;">
+            <div class="log-field-group">
+              <label class="log-field-lbl">Шт. на паллете (для расчётов)</label>
+              <input type="number" min="1" id="addSkuPalletQty" class="log-input" placeholder="100 / 50 / 198">
+            </div>
+            <div class="log-field-group" id="addSkuWbGroup">
+              <label class="log-field-lbl">Баркод WB</label>
+              <input type="text" id="addSkuBarcodeWb" class="log-input" placeholder="20...">
+            </div>
+            <div class="log-field-group" id="addSkuGtinGroup">
+              <label class="log-field-lbl">GTIN</label>
+              <input type="text" id="addSkuGtin" class="log-input" placeholder="046...">
+            </div>
+          </div>
+
+          <div class="log-field-group" style="margin-top: 8px;">
+            <label class="log-field-lbl">Ссылка на изображение (Google Диск)</label>
+            <input type="text" id="addSkuImageUrl" class="log-input" placeholder="https://drive.google.com/file/d/...">
+          </div>
+        </div>
+
+        <!-- Шаг 3: Характеристики ГП (показывается для Готовой продукции) -->
+        <div class="ctr-section-box" id="addSkuGpSection">
+          <div class="ctr-section-hdr">3. Комплектация ГП (необязательно)</div>
+          <div class="log-grid log-grid-2">
+            <div class="log-field-group">
+              <label class="log-field-lbl">Тара</label>
+              <input type="text" id="addSkuTara" class="log-input" placeholder="Канистра 5л...">
+            </div>
+            <div class="log-field-group">
+              <label class="log-field-lbl">Крышка / дозатор</label>
+              <input type="text" id="addSkuCap" class="log-input" placeholder="Крышка...">
+            </div>
+          </div>
+          <div class="log-grid log-grid-2" style="margin-top: 8px;">
+            <div class="log-field-group">
+              <label class="log-field-lbl">Индивидуальная упаковка</label>
+              <input type="text" id="addSkuIndivPack" class="log-input">
+            </div>
+            <div class="log-field-group">
+              <label class="log-field-lbl">Транспортная упаковка</label>
+              <input type="text" id="addSkuTranspPack" class="log-input">
+            </div>
+          </div>
+        </div>
+
+        <!-- Шаг 3 (альт.): Привязка компонента в BOM (показывается для Тары/Крышки/Этикетки/Гофротары/Сырья) -->
+        <div class="ctr-section-box" id="addSkuBomLinkSection" style="display: none;">
+          <div class="ctr-section-hdr" style="display: flex; justify-content: space-between; align-items: center;">
+            <span>3. Привязка к спецификации ГП (BOM)</span>
+            <label style="display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-size: 10px; color: #93c5fd; text-transform: none;">
+              <input type="checkbox" id="addSkuLinkBomCheck" onchange="toggleAddSkuBomFields()"> Привязать сразу
+            </label>
+          </div>
+          <div id="addSkuBomFieldsWrap" class="log-grid log-grid-3" style="display: none;">
+            <div class="log-field-group">
+              <label class="log-field-lbl">Целевая ГП</label>
+              <select id="addSkuTargetFg" class="log-select"></select>
+            </div>
+            <div class="log-field-group">
+              <label class="log-field-lbl">Роль в BOM</label>
+              <select id="addSkuBomRole" class="log-select">
+                <option value="tara">Тара</option>
+                <option value="cap">Крышка / дозатор</option>
+                <option value="label_front">Этикетка (лицо)</option>
+                <option value="label_back">Этикетка (оборот)</option>
+                <option value="indiv_box">Индивидуальный короб</option>
+                <option value="transp_box">Транспортный короб</option>
+                <option value="raw">Сырье (ПФ)</option>
+              </select>
+            </div>
+            <div class="log-field-group">
+              <label class="log-field-lbl">Норма расхода</label>
+              <input type="number" step="any" min="0.001" id="addSkuBomNorm" class="log-input" value="1">
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="ds-modal-footer" style="justify-content: flex-end;">
+        <div style="display: flex; gap: 8px;">
+          <button type="button" class="btn-modal btn-modal-cancel" onclick="closeAddCatalogModal()">Отмена</button>
+          <button type="button" class="btn-modal btn-modal-confirm" id="btnAddSkuSubmit" onclick="submitAddCatalogModal()">Добавить в каталог</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Модальное окно подтверждения Сторно транзакции -->
+  <div id="modalStornoConfirm" class="modal-backdrop">
+    <div class="modal-box ds-modal-box" style="width: 480px;" onclick="event.stopPropagation()">
+      <div class="ds-modal-header">
+        <div class="modal-title" style="margin-bottom: 0; color: #fda4af;">Сторнирование операций</div>
+        <button type="button" class="btn-del-cart-item" onclick="closeStornoModal()" style="padding: 4px 8px; font-size: 12px;">✕</button>
+      </div>
+
+      <div style="font-size: 11px; color: var(--text-muted); line-height: 1.4;">
+        Будут созданы зеркальные компенсирующие проводки с префиксом <b style="color:#fda4af;">STR-</b>. Исходные строки в журнале сохранятся.
+      </div>
+
+      <div class="storno-preview-list" id="stornoPreviewList"></div>
+
+      <div class="log-field-group" style="text-align: left;">
+        <label class="log-field-lbl"><span>Причина сторнирования <span class="log-req">*</span></span></label>
+        <input type="text" id="stornoReasonInput" class="log-input" placeholder="Например: Ошибочный артикул / Неверное количество / Дубль..." onkeydown="if(event.key==='Enter'){ event.preventDefault(); submitStornoTransaction(); }">
+      </div>
+
+      <div class="ds-modal-footer" style="justify-content: flex-end; margin-top: 14px;">
+        <div style="display: flex; gap: 8px;">
+          <button type="button" class="btn-modal btn-modal-cancel" onclick="closeStornoModal()">Отмена</button>
+          <button type="button" class="btn-storno-selection" id="btnStornoConfirmSubmit" style="padding: 8px 16px; font-size: 11.5px;" onclick="submitStornoTransaction()">Подтвердить сторно</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Шапка -->
+  <div class="header">
+    <div class="header-left">
+      <div class="brand-col">
+        <span class="brand-title">WMS Панель</span>
+        <span class="brand-sub">ООО «Альтернатива»</span>
+        <!-- Плашка выбора смены кладовщика -->
+        <div class="operator-select-wrap" id="operatorSelectWrap">
+          <div class="operator-pill-btn" onclick="toggleOperatorDropdown(event)" title="Сменить дежурного кладовщика">
+            <span class="op-dot">●</span>
+            <span id="activeOperatorLabel">Смена: ...</span>
+            <span class="op-arrow">▼</span>
+          </div>
+          <div class="operator-dropdown-menu" id="operatorDropdownMenu" onclick="event.stopPropagation()">
+            <!-- Пункты генерируются динамически из базы Контрагентов -->
+          </div>
+        </div>
+      </div>
+
+      <!-- Главный переключатель разделов -->
+      <div class="spring-slider-track" id="mainNavContainer" style="margin-left: 6px;">
+        <div class="spring-slider-glider" id="mainNavGlider"></div>
+        <button type="button" class="spring-btn active" onclick="switchMainView('monitoring', this)">
+          <span class="nav-lbl-full">Склад и аналитика</span><span class="nav-lbl-short">Склад</span>
+        </button>
+        <button type="button" class="spring-btn" onclick="switchMainView('operations', this)">
+          <span class="nav-lbl-full">Складские операции</span><span class="nav-lbl-short">Операции</span>
+        </button>
+        <button type="button" class="spring-btn" onclick="switchMainView('planner', this)">
+          <span class="nav-lbl-full">План производства</span><span class="nav-lbl-short">План</span>
+        </button>
+        <button type="button" class="spring-btn" onclick="switchMainView('supply', this)">
+          <span class="nav-lbl-full">Снабжение</span><span class="nav-lbl-short">Закупки</span>
+        </button>
+        <button type="button" class="spring-btn" onclick="switchMainView('fbs', this)">
+          <span class="nav-lbl-full">Сборка FBS</span><span class="nav-lbl-short">FBS</span>
+        </button>
+        <button type="button" class="spring-btn" onclick="switchMainView('logistics', this)">
+          <span class="nav-lbl-full">Логистика</span><span class="nav-lbl-short">Рейсы</span>
+        </button>
+      </div>
+
+      <div class="header-mobile-actions">
+        <button type="button" class="btn-mobile-date-toggle" id="btnMobileDateToggle" onclick="toggleMobilePeriodBar()" title="Выбор периода дат">📅</button>
+        <button type="button" class="btn-reports-nav" id="btnReportsNav" onclick="switchMainView('reports', this)" title="Отчёты и акты">📋</button>
+      </div>
+    </div>
+
+    <!-- Интерактивная панель выбора диапазона дат и пресетов -->
+    <div class="period-controls-group" id="periodControlsGroup">
+      <div class="date-range-box">
+        <div class="date-input-wrap">
+          <span class="date-lbl">С:</span>
+          <input type="date" id="dateStartInput" class="date-field" onchange="onManualDateChange()">
+        </div>
+        <div class="date-input-wrap">
+          <span class="date-lbl">По:</span>
+          <input type="date" id="dateEndInput" class="date-field" onchange="onManualDateChange()">
+        </div>
+        <button type="button" class="btn-action-pill" onclick="applyCustomDateRange()" title="Применить выбранный диапазон дат">
+          <span>Применить</span>
+        </button>
+      </div>
+
+      <div class="spring-slider-track" id="periodPresetsContainer">
+        <div class="spring-slider-glider" id="periodGlider"></div>
+        <!-- Пресеты для Склада и Плана -->
+        <button type="button" class="spring-btn preset-days" onclick="changePeriod(7, this)">7 дней</button>
+        <button type="button" class="spring-btn preset-days" onclick="changePeriod(14, this)">14 дней</button>
+        <button type="button" class="spring-btn preset-days" onclick="changePeriod(30, this)">30 дней</button>
+        <!-- Пресеты для Сборки FBS -->
+        <button type="button" class="spring-btn preset-fbs" id="btnPresetYesterday" style="display: none;" onclick="changeFbsPeriod('yesterday', this)">Вчера</button>
+        <button type="button" class="spring-btn preset-fbs" id="btnPresetToday" style="display: none;" onclick="changeFbsPeriod('today', this)">Сегодня</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ДВУХКОЛОНОЧНЫЙ МАКЕТ (НА МОБИЛЬНОМ: СТРОЙНАЯ ВЕРТИКАЛЬНАЯ ЛЕНТА) -->
+  <div id="viewMonitoring">
+    <div class="dashboard-layout">
+      <!-- ЛЕВАЯ КОЛОНКА: ОКНО СКЛАДСКИХ ОСТАТКОВ -->
+      <div class="stock-card">
+        <div class="stock-card-header">
+          <div class="stock-kpi-block">
+            <div class="stock-kpi-head">
+              <span class="kpi-lbl" id="stockGroupKpiLbl">ОСТАТОК ГРУППЫ: ГП</span>
+              <span class="kpi-pill blue" id="stockGroupItemsCount">0 поз.</span>
+              <div class="btn-add-sku-wrap">
+                <button type="button" class="btn-add-sku-plus" onclick="openAddCatalogModal()">+</button>
+                <div class="btn-add-sku-tooltip">Добавить номенклатуру</div>
+              </div>
+            </div>
+            <div class="kpi-main-val" id="stockGroupKpiVal">0 шт.</div>
+            <div class="kpi-sub-line" id="stockGroupSubLine">ЦС: <b id="stockGroupCsVal" style="color:#cbd5e1;">0</b> &nbsp;|&nbsp; FBS: <b id="stockGroupFbsVal" style="color:#38bdf8;">0</b></div>
+          </div>
+          <div class="spring-slider-track" id="categoryNavContainer">
+            <div class="spring-slider-glider" id="categoryGlider"></div>
+            <button type="button" class="spring-btn active" data-group="ГП" onclick="switchCategory('ГП', this)">ГП</button>
+            <button type="button" class="spring-btn" data-group="Тара" onclick="switchCategory('Тара', this)">Тара</button>
+            <button type="button" class="spring-btn" data-group="Этикетка" onclick="switchCategory('Этикетка', this)">Этикетка</button>
+            <button type="button" class="spring-btn" data-group="Гофротара" onclick="switchCategory('Гофротара', this)">Гофротара</button>
+          </div>
+        </div>
+
+        <!-- Подпанель ФИЛЬТРОВ ГП (БРЕНД + ОБЪЁМ/НАБОРЫ) -->
+        <div class="sub-filter-bar" id="gpFiltersRowWrap" style="display: flex; align-items: center; gap: 14px; flex-wrap: wrap;">
+          <!-- Фильтр бренда (для ГП и Этикеток) -->
+          <div id="brandsBarWrap" style="display: flex; align-items: center; gap: 8px;">
+            <span style="font-size:10.5px; font-weight:700; color:var(--text-muted); text-transform:uppercase; letter-spacing:0.4px;">Бренд:</span>
+            <div class="spring-slider-track" id="brandsContainer"><div class="spring-slider-glider" id="brandGlider"></div></div>
+          </div>
+          <!-- Новый фильтр объёма и наборов (ТОЛЬКО ДЛЯ ГП) -->
+          <div id="gpVolumesBarWrap" style="display: flex; align-items: center; gap: 8px;">
+            <span style="font-size:10.5px; font-weight:700; color:var(--text-muted); text-transform:uppercase; letter-spacing:0.4px;">Объём:</span>
+            <div class="spring-slider-track" id="gpVolumesContainer"><div class="spring-slider-glider" id="gpVolumeGlider"></div></div>
+          </div>
+        </div>
+
+        <!-- Подпанель ОБЪЁМОВ ТАРЫ -->
+        <div class="sub-filter-bar" id="volumesBarWrap" style="display: none;">
+          <span style="font-size:10.5px; font-weight:700; color:var(--text-muted); text-transform:uppercase; letter-spacing:0.4px;">Объём:</span>
+          <div class="spring-slider-track" id="volumesContainer"><div class="spring-slider-glider" id="volumeGlider"></div></div>
+        </div>
+
+        <div class="stock-rows-wrapper">
+          <div class="stock-rows-scroll" id="stockRowsContainer">
+            <div style="text-align: center; color: var(--text-muted); padding: 40px 0;">Загрузка остатков...</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ПРАВАЯ КОЛОНКА (НА ТЕЛЕФОНАХ ОТОБРАЖАЕТСЯ СВЕРХУ) -->
+      <div class="right-column">
+        <!-- 1. График: Динамика отгрузок FBS (НАВЕРХУ) -->
+        <div class="chart-card">
+          <div class="chart-head-bar chart-head-wb" style="margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; gap: 6px;">
+            <span class="kpi-lbl">ОТГРУЗКИ FBS / WB</span>
+            <div style="display: flex; align-items: center; gap: 6px;">
+              <button type="button" class="btn-wb-upload" id="btnWbUploadXlsx" onclick="onUploadWbXlsxClick()" title="Загрузить отчёт WB (.xlsx)">+ WB (.xlsx)</button>
+              <!-- Кастомный селектор выбора SKU с миниатюрами -->
+              <div class="chart-dropdown-wrap" id="chartSkuDropdownWrap">
+                <div class="chart-dropdown-btn" id="chartSkuDropdownBtn" onclick="toggleChartSkuDropdown(event)">
+                  <div class="chart-btn-left-content">
+                    <div class="chart-dropdown-thumb-placeholder" id="chartSelectedThumb">ВСЕ</div>
+                    <span id="chartSelectedSkuLabel" style="font-family: monospace; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">Все артикулы</span>
+                  </div>
+                  <span class="chart-dropdown-arrow">▼</span>
+                </div>
+                <div class="chart-dropdown-menu" id="chartSkuDropdownMenu"><!-- Пункты генерируются динамически --></div>
+              </div>
+            </div>
+          </div>
+          <div class="chart-box"><canvas id="chartDailySales"></canvas></div>
+        </div>
+
+        <!-- 2. Блок: Отгружено по артикулам за период -->
+        <div class="chart-card">
+          <div class="chart-head-bar" style="margin-bottom: 8px;"><span class="kpi-lbl">ОТГРУЖЕНО ПО АРТИКУЛАМ</span></div>
+          <div class="shipped-skus-scroll" id="shippedSkusContainer">
+            <div style="text-align: center; color: var(--text-muted); padding: 30px 0;">Загрузка данных...</div>
+          </div>
+        </div>
+
+        <!-- 3. Сдвоенный интерактивный блок KPI (FBS и Рейсы) СРАЗУ ПОСЛЕ НИХ -->
+        <div class="dual-kpi-container" id="dualKpiBox">
+          <div class="kpi-dual-top-row">
+            <!-- Левый блок: Отгрузки канала FBS -->
+            <div class="kpi-section" id="sectionFbs" onclick="toggleKpiDetails('fbs')">
+              <div class="kpi-head"><div class="kpi-lbl">Отгрузки FBS <span class="interactive-chevron">▼</span></div><span class="kpi-pill cyan" id="kpiFbsQrs">0 QR</span></div>
+              <div class="kpi-main-val" id="kpiFbsTotal" style="color:#38bdf8;">0 шт.</div>
+              <div class="kpi-metrics-grid">
+                <div class="kpi-metric-item"><span class="kpi-metric-lbl">Темп сбыта:</span><span class="kpi-metric-val" id="kpiFbsDaily">0 шт./сут</span></div>
+                <div class="kpi-metric-item"><span class="kpi-metric-lbl">Период:</span><span class="kpi-metric-val" id="kpiFbsPeriod">14 дней</span></div>
+              </div>
+            </div>
+            <!-- Правый блок: Транспортные рейсы (ТОЛЬКО FBS) -->
+            <div class="kpi-section bordered" id="sectionTrips" onclick="toggleKpiDetails('trips')">
+              <div class="kpi-head"><div class="kpi-lbl">Рейсы (FBS) <span class="interactive-chevron">▼</span></div><span class="kpi-pill emerald">Только FBS</span></div>
+              <div class="kpi-main-val" id="kpiTransportCost" style="color:#34d399;">0 ₽</div>
+              <div class="kpi-metrics-grid">
+                <div class="kpi-metric-item"><span class="kpi-metric-lbl">Рейсов:</span><span class="kpi-metric-val" id="kpiTripsCount">0</span></div>
+                <div class="kpi-metric-item"><span class="kpi-metric-lbl">Паллет:</span><span class="kpi-metric-val" id="kpiPalletsCount">0 палл.</span></div>
+                <div class="kpi-metric-item" style="grid-column: span 2; margin-top: 3px;"><span class="kpi-metric-lbl">Ср. ставка за рейс:</span><span class="kpi-metric-val" id="kpiAvgTripRate">~0 ₽/рейс</span></div>
+              </div>
+            </div>
+          </div>
+          <!-- РАСКРЫВАЮЩАЯСЯ ПАНЕЛЬ ДЕТАЛИЗАЦИИ -->
+          <div class="kpi-accordion-details" id="kpiAccordionDetails">
+            <div id="detailsContentFbs" style="display: none;">
+              <div class="details-box-header">
+                <div class="details-box-title"><span class="details-connector-pill">↳ Отгрузки FBS</span><span style="color:#fff; font-size:11px;">Перечень дней:</span></div>
+                <div class="details-box-count" id="fbsDaysCountLbl">0 рабочих дней</div>
+              </div>
+              <div class="fbs-days-list" id="fbsDaysContainer"></div>
+            </div>
+            <div id="detailsContentTrips" style="display: none;">
+              <div class="details-box-header">
+                <div class="details-box-title"><span class="details-connector-pill" style="background:rgba(16,185,129,0.15); color:#6ee7b7; border-color:rgba(16,185,129,0.3);">↳ Логистика FBS</span><span style="color:#fff; font-size:11px;">Перечень рейсов по дням:</span></div>
+                <div class="details-box-count" id="tripsDaysCountLbl">0 дней с рейсами</div>
+              </div>
+              <div class="fbs-days-list" id="tripsDaysContainer"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- РАЗДЕЛ 1.1: СКЛАДСКИЕ ОПЕРАЦИИ (ЖУРНАЛ) -->
+  <div id="viewOperations" style="display: none;">
+    <!-- Панель переключателя подрежимов и кнопка обновления журнала -->
+    <div class="ops-subnav-bar" style="display: flex; justify-content: space-between; align-items: center;">
+      <div class="spring-slider-track" id="opsSubNavContainer">
+        <div class="spring-slider-glider" id="opsSubNavGlider"></div>
+        <button type="button" class="spring-btn active" onclick="switchOpsSubMode('journal', this)">Журнал движений</button>
+        <button type="button" class="spring-btn" onclick="switchOpsSubMode('new_op', this)">Новая операция</button>
+        <button type="button" class="spring-btn" onclick="switchOpsSubMode('transfer', this)">Перемещение</button>
+        <button type="button" class="spring-btn" onclick="switchOpsSubMode('inventory', this)">Инвентаризация</button>
+      </div>
+      <!-- Кнопка принудительного обновления журнала -->
+      <button type="button" class="btn-refresh-ops" id="btnRefreshOpsJournal" onclick="manualRefreshOpsJournal()" title="Принудительно обновить записи журнала">
+        <span class="refresh-icon">↻</span><span class="ops-refresh-lbl">Обновить</span>
+      </button>
+    </div>
+
+    <!-- ПОДРЕЖИМ 1: ТАБЛИЦА ЖУРНАЛА ДВИЖЕНИЙ -->
+    <div id="opsJournalView">
+      <div class="ops-card-wrapper">
+        <!-- Контейнер таблицы со стеклянной шапкой и бесконечным скроллом -->
+        <div class="ops-table-scroll-container" id="opsScrollContainer" onscroll="onOpsScroll(this)">
+          <table class="ops-table" id="opsTable">
+            <thead>
+              <tr>
+                <th style="width: 32px; text-align: center;"><input type="checkbox" class="ops-checkbox" id="opsSelectAllCheckbox" onclick="toggleSelectAllOps(this)"></th>
+                <!-- Интерактивный заголовок «Дата» с выпадающей капелькой-фильтром -->
+                <th style="width: 105px; text-align: center;" class="th-date-filterable" id="thDateFilterable" onclick="toggleDateDroplet(event)">
+                  <div class="th-sku-label-wrap">
+                    <span class="th-active-dot" id="thDateActiveDot"></span><span>Дата</span>
+                    <span class="th-filter-arrow" id="thDateFilterArrow">▼</span>
+                    <button type="button" class="th-filter-reset-btn" id="thDateResetBtn" onclick="event.stopPropagation(); resetDateDropletFilter()" title="Сбросить фильтр дат">✕</button>
+                    <div class="th-sku-tooltip" id="thDateTooltip">Фильтровать по дате</div>
+                  </div>
+                  <!-- Капелька выбора режима даты -->
+                  <div class="date-droplet-bar" id="dateDropletBar" onclick="event.stopPropagation()">
+                    <div class="droplet-filter-row">
+                      <span class="droplet-sub-lbl">Режим фильтрации:</span>
+                      <div class="droplet-slider-track" id="dropletDateModeContainer">
+                        <div class="droplet-slider-glider" id="dropletDateModeGlider"></div>
+                        <button type="button" class="droplet-btn active" data-mode="day" onclick="setDateDropletMode('day', this)">День</button>
+                        <button type="button" class="droplet-btn" data-mode="range" onclick="setDateDropletMode('range', this)">Период</button>
+                        <button type="button" class="droplet-btn" data-mode="before" onclick="setDateDropletMode('before', this)">До</button>
+                        <button type="button" class="droplet-btn" data-mode="after" onclick="setDateDropletMode('after', this)">После</button>
+                      </div>
+                    </div>
+
+                    <!-- Быстрые кнопки для режима «День» -->
+                    <div class="date-droplet-quick-row" id="dateDropletQuickRow">
+                      <button type="button" class="btn-date-quick" onclick="setQuickDateDroplet('today')">Сегодня</button>
+                      <button type="button" class="btn-date-quick" onclick="setQuickDateDroplet('yesterday')">Вчера</button>
+                    </div>
+
+                    <!-- Поля ввода дат -->
+                    <div class="date-droplet-fields">
+                      <div class="date-droplet-field-row" id="dateDropletStartRow">
+                        <span class="date-droplet-field-lbl" id="dateDropletStartLbl">Дата:</span>
+                        <input type="date" id="dropletDateStartInput" class="date-field" onkeydown="if(event.key==='Enter'){ event.preventDefault(); applyDateDropletFilter(); }">
+                      </div>
+                      <div class="date-droplet-field-row" id="dateDropletEndRow" style="display: none;">
+                        <span class="date-droplet-field-lbl" id="dateDropletEndLbl">По:</span>
+                        <input type="date" id="dropletDateEndInput" class="date-field" onkeydown="if(event.key==='Enter'){ event.preventDefault(); applyDateDropletFilter(); }">
+                      </div>
+                    </div>
+
+                    <div style="display: flex; gap: 6px; margin-top: 2px;">
+                      <button type="button" class="btn-droplet-apply" style="flex: 1;" onclick="applyDateDropletFilter()">✓ Применить</button>
+                    </div>
+                  </div>
+                </th>
+                <!-- Интерактивный заголовок «Тип операции» с выпадающей капелькой -->
+                <th style="width: 155px;" class="th-optype-filterable" id="thOpTypeFilterable" onclick="toggleOpTypeDroplet(event)">
+                  <div class="th-sku-label-wrap">
+                    <span class="th-active-dot" id="thOpTypeActiveDot"></span><span>Тип операции</span>
+                    <span class="th-filter-arrow" id="thOpTypeFilterArrow">▼</span>
+                    <button type="button" class="th-filter-reset-btn" id="thOpTypeResetBtn" onclick="event.stopPropagation(); resetOpTypeFilter()" title="Сбросить фильтр типа">✕</button>
+                    <div class="th-sku-tooltip" id="thOpTypeTooltip">Фильтровать по типу</div>
+                  </div>
+                  <!-- Выпадающий аккордеон всех реальных вариантов операций -->
+                  <div class="optype-droplet-menu" id="opTypeDropletMenu" onclick="event.stopPropagation()">
+                    <div class="optype-menu-item active" data-type="ALL" onclick="selectOpTypeFilter('ALL')"><span class="op-badge" style="background: rgba(255,255,255,0.06); color: #cbd5e1; border: 1px solid rgba(255,255,255,0.15);">Все операции</span></div>
+                    <div class="optype-menu-item" data-type="Приход" onclick="selectOpTypeFilter('Приход')"><span class="op-badge income">+ Приход</span></div>
+                    <div class="optype-menu-item" data-type="Списание" onclick="selectOpTypeFilter('Списание')"><span class="op-badge expense">- Списание</span></div>
+                    <div class="optype-menu-item" data-type="Перемещение (приход)" onclick="selectOpTypeFilter('Перемещение (приход)')"><span class="op-badge transfer">⇄ Перемещение (приход)</span></div>
+                    <div class="optype-menu-item" data-type="Перемещение (расход)" onclick="selectOpTypeFilter('Перемещение (расход)')"><span class="op-badge transfer">⇄ Перемещение (расход)</span></div>
+                    <div class="optype-menu-item" data-type="Комплектация" onclick="selectOpTypeFilter('Комплектация')"><span class="op-badge income">+ Комплектация</span></div>
+                    <div class="optype-menu-item" data-type="Комплектация (расход)" onclick="selectOpTypeFilter('Комплектация (расход)')"><span class="op-badge expense">- Комплектация (расход)</span></div>
+                  </div>
+                </th>
+                <!-- Интерактивный заголовок «Артикул» с выпадающей капелькой-фильтром -->
+                <th style="width: 180px;" class="th-sku-filterable" id="thSkuFilterable" onclick="toggleSkuDroplet(event)">
+                  <div class="th-sku-label-wrap">
+                    <span class="th-active-dot" id="thActiveDot"></span><span>Артикул</span>
+                    <span class="th-filter-arrow" id="thFilterArrow">▼</span>
+                    <button type="button" class="th-filter-reset-btn" id="thFilterResetBtn" onclick="event.stopPropagation(); resetSkuDropletFilter()" title="Сбросить фильтр артикулов">✕</button>
+                  </div>
+                  <!-- Локальная капелька-фильтр, выкатывающаяся вниз (вертикальная, 310px) -->
+                  <div class="sku-droplet-bar" id="skuDropletBar" onclick="event.stopPropagation()">
+                    <!-- СТРОКА 1: Поиск артикула + Кнопка «Применить» -->
+                    <div class="droplet-top-action-row">
+                      <div class="droplet-search-wrap" id="dropletSearchWrap">
+                        <input type="text" id="dropletSearchInput" class="droplet-search-input"
+                          placeholder="Поиск артикула..."
+                          onfocus="onDropletSearchFocus()"
+                          oninput="onDropletSearchInput(this.value)"
+                          onkeydown="if(event.key==='Enter'){ event.preventDefault(); applySkuDropletFilter(); }"
+                          autocomplete="off">
+                        <button type="button" id="dropletSearchClear" class="droplet-search-clear" onclick="clearDropletSearch()">✕</button>
+                        <div class="droplet-search-menu" id="dropletSearchMenu"></div>
+                      </div>
+                      <button type="button" class="btn-droplet-apply" id="btnApplySkuDroplet" onclick="applySkuDropletFilter()" title="Применить выбранные фильтры к журналу">✓ Применить</button>
+                    </div>
+                    <!-- СТРОКА 2: Тип продукции -->
+                    <div class="droplet-filter-row">
+                      <span class="droplet-sub-lbl">Тип продукции:</span>
+                      <div class="droplet-slider-track" id="dropletTypeContainer">
+                        <div class="droplet-slider-glider" id="dropletTypeGlider"></div>
+                        <button type="button" class="droplet-btn active" onclick="setDropletType('ALL', this)">Все</button>
+                        <button type="button" class="droplet-btn" onclick="setDropletType('ГП', this)">ГП</button>
+                        <button type="button" class="droplet-btn" onclick="setDropletType('Тара', this)">Тара</button>
+                        <button type="button" class="droplet-btn" onclick="setDropletType('Этикетка', this)">Этикетка</button>
+                        <button type="button" class="droplet-btn" onclick="setDropletType('Гофротара', this)">Гофротара</button>
+                      </div>
+                    </div>
+                    <!-- СТРОКА 3: Каскад Брендов (появляется для ГП и Этикетки) -->
+                    <div class="droplet-cascade-block" id="dropletBrandWrap">
+                      <span class="droplet-sub-lbl">Бренд:</span>
+                      <div class="droplet-slider-track" id="dropletBrandContainer"><div class="droplet-slider-glider" id="dropletBrandGlider"></div></div>
+                    </div>
+                    <!-- СТРОКА 4: Каскад Объёмов (появляется для ГП и Тары) -->
+                    <div class="droplet-cascade-block" id="dropletVolumeWrap">
+                      <span class="droplet-sub-lbl">Объём:</span>
+                      <div class="droplet-slider-track" id="dropletVolumeContainer"><div class="droplet-slider-glider" id="dropletVolumeGlider"></div></div>
+                    </div>
+                  </div>
+                </th>
+                <th style="width: 110px; text-align: right;">Количество</th>
+                <th style="width: 130px;">Склад</th>
+                <th>Ответственный / Примечание</th>
+              </tr>
+            </thead>
+            <tbody id="opsTableBody">
+              <tr><td colspan="7" style="text-align: center; color: var(--text-muted); padding: 40px 0;">Загрузка операций...</td></tr>
+            </tbody>
+          </table>
+          <div id="opsLoadingIndicator" style="display: none; text-align: center; padding: 14px 0;">
+            <div class="wms-loader-inline">
+              <div class="wms-spinner sm"></div>
+              <span class="wms-loader-text">Загрузка следующих записей...</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div> <!-- /opsJournalView -->
+
+    <!-- ПОДРЕЖИМ 2: КОНСОЛЬ «НОВАЯ ОПЕРАЦИЯ» (3 КОЛОНКИ) -->
+    <div id="opsNewOpView" style="display: none;">
+      <div class="mobile-term-steps" id="mobStepsNewOp">
+        <button type="button" class="mob-step-btn step-nav active" onclick="setTerminalMobileStep('new_op', 'nav')">Каталог</button>
+        <button type="button" class="mob-step-btn step-main" onclick="setTerminalMobileStep('new_op', 'main')">Ввод</button>
+        <button type="button" class="mob-step-btn step-cart" onclick="setTerminalMobileStep('new_op', 'cart')">Очередь (<span id="mobBadgeNewOp">0</span>)</button>
+      </div>
+      <div class="terminal-3col-layout mob-step-nav" id="termLayoutNewOp">
+        <!-- 1. ЛЕВАЯ КОЛОНКА: ДЕРЕВО КАТАЛОГА -->
+        <div class="terminal-col terminal-nav-col">
+          <div class="col-header-bar"><span class="kpi-lbl">КАТАЛОГ НОМЕНКЛАТУРЫ</span><span class="tree-counter-pill" id="treeItemsCount">0 SKU</span></div>
+          <div class="catalog-tree-scroll" id="catalogTreeContainer">
+            <div style="text-align: center; color: var(--text-muted); padding: 40px 0; font-size: 11px;">Построение дерева каталога...</div>
+          </div>
+        </div>
+        <!-- 2. СРЕДНЯЯ КОЛОНКА: ТЕРМИНАЛ ОПЕРАЦИЙ -->
+        <div class="terminal-col terminal-main-col" id="terminalMainCol">
+          <div class="col-header-bar"><span class="kpi-lbl">ВЫБОР ОПЕРАЦИИ</span></div>
+          <!-- Заглушка до выбора товара -->
+          <div class="terminal-placeholder-box" id="terminalPlaceholder">
+            <div style="font-weight: 700; color: #94a3b8; font-size: 12px;">Выберите артикул из каталога слева</div>
+            <div style="font-size: 10.5px; color: var(--text-muted); margin-top: 4px;">После выбора откроется пульт складских проводок</div>
+          </div>
+          <!-- Контейнер рабочего пульта терминала -->
+          <div id="terminalFormContainer" style="display: none;">
+            <!-- Дата операции + Главный слайдер операций: Принять / Списать / Комплектация -->
+            <div class="term-top-controls-row">
+              <input type="date" id="termOpDateInput" class="date-field term-date-field" title="Дата проводки (по умолчанию сегодня)" />
+              <div class="op-mode-slider-track" id="termModeTrack" style="flex: 1; margin-bottom: 0;">
+                <div class="op-mode-glider income" id="termModeGlider"></div>
+                <button type="button" class="op-mode-btn active" onclick="setTerminalOpMode('income', this)">Принять</button>
+                <button type="button" class="op-mode-btn" onclick="setTerminalOpMode('expense', this)">Списать</button>
+                <button type="button" class="op-mode-btn" onclick="setTerminalOpMode('assembly', this)">Комплектация</button>
+              </div>
+            </div>
+            <!-- Карточка выбранного товара: фото высотой ровно 70px в исходных пропорциях -->
+            <div class="terminal-sku-card" id="terminalSkuCard"></div>
+            <!-- Интерактивная форма ввода -->
+            <div class="terminal-form-box" id="terminalFormBody"></div>
+            <!-- Подвал с кнопками быстрой проводки и отправки в очередь -->
+            <div class="terminal-actions-bar">
+              <button type="button" class="btn-term-action btn-term-queue" id="btnTermQueue" onclick="addCurrentOpToQueue()">В очередь</button>
+              <button type="button" class="btn-term-action btn-term-direct" id="btnTermDirect" onclick="submitTerminalDirectOp()" title="Провести быструю операцию">Провести</button>
+            </div>
+          </div>
+        </div>
+        <!-- 3. ПРАВАЯ КОЛОНКА: ОЧЕРЕДЬ КОРЗИНЫ (ЭТАП 4) -->
+        <div class="terminal-col terminal-cart-col" id="terminalCartCol">
+          <div class="col-header-bar"><span class="kpi-lbl">ОЧЕРЕДЬ ОПЕРАЦИЙ</span><span class="tree-counter-pill" id="terminalCartBadge">0 поз.</span></div>
+          <!-- Состояние пустой корзины (пока ничего не добавлено) -->
+          <div class="terminal-placeholder-box" id="cartEmptyState" style="min-height: 480px; padding: 20px;">
+            <div style="font-size: 28px; margin-bottom: 8px; opacity: 0.4;">🛒</div>
+            <div style="font-weight: 700; color: #94a3b8; font-size: 11.5px;">Очередь операций пуста</div>
+            <div style="font-size: 10px; color: var(--text-muted); margin-top: 4px; line-height: 1.35;">Сформируйте операцию в среднем пульте и нажмите «В очередь»</div>
+          </div>
+          <!-- Контейнер активной корзины (показывается, когда в очереди >= 1 позиции) -->
+          <div class="cart-wrapper" id="terminalCartContainer" style="display: none;">
+            <!-- Список карточек операций -->
+            <div class="cart-items-scroll" id="cartItemsList"></div>
+            <!-- Сводный баланс расходников под всю партию -->
+            <div class="cart-summary-card" id="cartSummaryCard" style="display: none;">
+              <div class="cart-summary-head"><span>Расход сырья на ЦС под партию:</span><span id="cartSummaryStatusTag" style="font-size: 9px; padding: 1px 5px; border-radius: 3px;"></span></div>
+              <div class="cart-summary-list" id="cartSummaryList"></div>
+            </div>
+            <!-- Кнопки проведения и очистки -->
+            <div class="cart-footer-actions">
+              <button type="button" class="btn-cart-clear" onclick="promptClearCart()" title="Очистить всю корзину">✕ Очистить</button>
+              <button type="button" class="btn-cart-submit" id="btnSubmitCartBatch" onclick="submitTerminalCartBatch()">Провести весь пакет (<span id="cartBatchSubmitCount">0</span>)</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div> <!-- /opsNewOpView -->
+
+    <!-- ПОДРЕЖИМ 3: МАССОВОЕ ПЕРЕМЕЩЕНИЕ (3 КОЛОНКИ) -->
+    <div id="opsTransferView" style="display: none;">
+      <div class="mobile-term-steps" id="mobStepsTransfer">
+        <button type="button" class="mob-step-btn step-nav active" onclick="setTerminalMobileStep('transfer', 'nav')">Каталог</button>
+        <button type="button" class="mob-step-btn step-main" onclick="setTerminalMobileStep('transfer', 'main')">Ввод</button>
+        <button type="button" class="mob-step-btn step-cart" onclick="setTerminalMobileStep('transfer', 'cart')">Очередь (<span id="mobBadgeTransfer">0</span>)</button>
+      </div>
+      <div class="terminal-3col-layout mob-step-nav" id="termLayoutTransfer">
+        <!-- 1. ЛЕВАЯ КОЛОНКА: ДЕРЕВО КАТАЛОГА -->
+        <div class="terminal-col terminal-nav-col">
+          <div class="col-header-bar"><span class="kpi-lbl">КАТАЛОГ НОМЕНКЛАТУРЫ</span><span class="tree-counter-pill" id="transferTreeItemsCount">0 SKU</span></div>
+          <div class="catalog-tree-scroll" id="transferCatalogTreeContainer">
+            <div style="text-align: center; color: var(--text-muted); padding: 40px 0; font-size: 11px;">Построение дерева каталога...</div>
+          </div>
+        </div>
+        <!-- 2. СРЕДНЯЯ КОЛОНКА: ВЫБОР СКЛАДОВ И ТАБЛИЦА АРТИКУЛОВ -->
+        <div class="terminal-col terminal-main-col">
+          <div class="col-header-bar"><span class="kpi-lbl" id="transferGroupTitle">ВЫБЕРИТЕ РАЗДЕЛ В КАТАЛОГЕ</span><span class="tree-counter-pill" id="transferGroupCountPill">0 поз.</span></div>
+          <!-- Панель выбора склада списания и назначения (слайдеры) -->
+          <div class="bulk-wh-toolbar">
+            <div class="bulk-wh-group">
+              <span class="bulk-wh-lbl">Списание:</span>
+              <div class="spring-slider-track" id="transferSrcTrack">
+                <div class="spring-slider-glider" id="transferSrcGlider"></div>
+                <button type="button" class="spring-btn active" id="btnTransferSrcCs" onclick="setTransferSourceWh('Центральный склад')">ЦС</button>
+                <button type="button" class="spring-btn" id="btnTransferSrcFbs" onclick="setTransferSourceWh('Склад FBS')">Склад FBS</button>
+                <button type="button" class="spring-btn" id="btnTransferSrcDefect" onclick="setTransferSourceWh('Изолятор брака')">Брак</button>
+              </div>
+            </div>
+            <span style="color: #38bdf8; font-weight: 800; font-size: 13px;">➔</span>
+            <div class="bulk-wh-group">
+              <span class="bulk-wh-lbl">Назначение:</span>
+              <div class="spring-slider-track" id="transferDstTrack">
+                <div class="spring-slider-glider wb-purple" id="transferDstGlider"></div>
+                <button type="button" class="spring-btn" id="btnTransferDstCs" onclick="setTransferDestWh('Центральный склад')">ЦС</button>
+                <button type="button" class="spring-btn active" id="btnTransferDstFbs" onclick="setTransferDestWh('Склад FBS')">Склад FBS</button>
+                <button type="button" class="spring-btn" id="btnTransferDstDefect" onclick="setTransferDestWh('Изолятор брака')">Брак</button>
+              </div>
+            </div>
+          </div>
+          <!-- Заглушка до выбора группы -->
+          <div class="terminal-placeholder-box" id="transferPlaceholder" style="min-height: 400px;">
+            <div style="font-weight: 700; color: #94a3b8; font-size: 12px;">Нажмите на любой раздел или бренд в каталоге слева</div>
+            <div style="font-size: 10.5px; color: var(--text-muted); margin-top: 4px;">Список автоматически отсортируется по средним отгрузкам за 15 дней (ГП) или востребованности в BOM</div>
+          </div>
+          <!-- Таблица артикулов группы -->
+          <div class="bulk-table-scroll" id="transferTableScroll" style="display: none;">
+            <table class="bulk-table"><thead id="transferTableHead"></thead><tbody id="transferTableBody"></tbody></table>
+          </div>
+        </div>
+        <!-- 3. ПРАВАЯ КОЛОНКА: ОЧЕРЕДЬ ОПЕРАЦИЙ -->
+        <div class="terminal-col terminal-cart-col">
+          <div class="col-header-bar"><span class="kpi-lbl">ОЧЕРЕДЬ ОПЕРАЦИЙ</span><span class="tree-counter-pill" id="transferCartBadge">0 поз.</span></div>
+          <div class="terminal-placeholder-box" id="transferCartEmptyState" style="min-height: 460px; padding: 20px;">
+            <div style="font-size: 28px; margin-bottom: 8px; opacity: 0.4;">🛒</div>
+            <div style="font-weight: 700; color: #94a3b8; font-size: 11.5px;">Очередь перемещения пуста</div>
+            <div style="font-size: 10px; color: var(--text-muted); margin-top: 4px; line-height: 1.35;">Укажите перемещаемое количество в таблице по центру — позиции автоматически попадут сюда</div>
+          </div>
+          <div class="cart-wrapper" id="transferCartContainer" style="display: none;">
+            <div class="cart-items-scroll" id="transferCartItemsList" style="max-height: 430px;"></div>
+            <div class="cart-footer-actions">
+              <button type="button" class="btn-cart-clear" onclick="promptClearTransferQueue()">✕ Очистить</button>
+              <button type="button" class="btn-cart-submit" id="btnSubmitTransferQueue" onclick="submitTransferQueue()">Провести (<span id="transferSubmitCount">0</span>)</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div> <!-- /opsTransferView -->
+
+    <!-- ПОДРЕЖИМ 4: МАССОВАЯ ИНВЕНТАРИЗАЦИЯ (3 КОЛОНКИ) -->
+    <div id="opsInventoryView" style="display: none;">
+      <div class="mobile-term-steps" id="mobStepsInv">
+        <button type="button" class="mob-step-btn step-nav active" onclick="setTerminalMobileStep('inventory', 'nav')">Каталог</button>
+        <button type="button" class="mob-step-btn step-main" onclick="setTerminalMobileStep('inventory', 'main')">Ввод</button>
+        <button type="button" class="mob-step-btn step-cart" onclick="setTerminalMobileStep('inventory', 'cart')">Очередь (<span id="mobBadgeInv">0</span>)</button>
+      </div>
+      <div class="terminal-3col-layout mob-step-nav" id="termLayoutInv">
+        <!-- 1. ЛЕВАЯ КОЛОНКА: ДЕРЕВО КАТАЛОГА -->
+        <div class="terminal-col terminal-nav-col">
+          <div class="col-header-bar"><span class="kpi-lbl">КАТАЛОГ НОМЕНКЛАТУРЫ</span><span class="tree-counter-pill" id="invTreeItemsCount">0 SKU</span></div>
+          <div class="catalog-tree-scroll" id="invCatalogTreeContainer">
+            <div style="text-align: center; color: var(--text-muted); padding: 40px 0; font-size: 11px;">Построение дерева каталога...</div>
+          </div>
+        </div>
+        <!-- 2. СРЕДНЯЯ КОЛОНКА: ВЫБОР СКЛАДА И ТАБЛИЦА ФАКТИЧЕСКИХ ОСТАТКОВ -->
+        <div class="terminal-col terminal-main-col">
+          <div class="col-header-bar"><span class="kpi-lbl" id="invGroupTitle">ВЫБЕРИТЕ РАЗДЕЛ В КАТАЛОГЕ</span><span class="tree-counter-pill" id="invGroupCountPill">0 поз.</span></div>
+          <!-- Панель выбора склада инвентаризации (слайдер) -->
+          <div class="bulk-wh-toolbar">
+            <div class="bulk-wh-group">
+              <span class="bulk-wh-lbl">Склад инвентаризации:</span>
+              <div class="spring-slider-track" id="invWhTrack">
+                <div class="spring-slider-glider" id="invWhGlider"></div>
+                <button type="button" class="spring-btn active" id="btnInvWhCs" onclick="setInvWarehouse('Центральный склад')">ЦС</button>
+                <button type="button" class="spring-btn" id="btnInvWhFbs" onclick="setInvWarehouse('Склад FBS')">Склад FBS</button>
+                <button type="button" class="spring-btn" id="btnInvWhDefect" onclick="setInvWarehouse('Изолятор брака')">Брак</button>
+              </div>
+            </div>
+            <span style="font-size: 10px; color: var(--text-muted);">Допускается ввод <b>0</b> для обнуления остатка</span>
+          </div>
+          <!-- Заглушка до выбора группы -->
+          <div class="terminal-placeholder-box" id="invPlaceholder" style="min-height: 400px;">
+            <div style="font-weight: 700; color: #94a3b8; font-size: 12px;">Нажмите на любой раздел или бренд в каталоге слева</div>
+            <div style="font-size: 10.5px; color: var(--text-muted); margin-top: 4px;">Введите фактический остаток — расхождения с учетом автоматически попадут в очередь корректировок</div>
+          </div>
+          <!-- Таблица артикулов группы -->
+          <div class="bulk-table-scroll" id="invTableScroll" style="display: none;">
+            <table class="bulk-table"><thead id="invTableHead"></thead><tbody id="invTableBody"></tbody></table>
+          </div>
+        </div>
+        <!-- 3. ПРАВАЯ КОЛОНКА: ОЧЕРЕДЬ КОРРЕКТИРОВОК -->
+        <div class="terminal-col terminal-cart-col">
+          <div class="col-header-bar"><span class="kpi-lbl">ОЧЕРЕДЬ ОПЕРАЦИЙ</span><span class="tree-counter-pill" id="invCartBadge">0 поз.</span></div>
+          <div class="terminal-placeholder-box" id="invCartEmptyState" style="min-height: 460px; padding: 20px;">
+            <div style="font-size: 28px; margin-bottom: 8px; opacity: 0.4;">📋</div>
+            <div style="font-weight: 700; color: #94a3b8; font-size: 11.5px;">Очередь инвентаризации пуста</div>
+            <div style="font-size: 10px; color: var(--text-muted); margin-top: 4px; line-height: 1.35;">Укажите фактическое количество в таблице по центру — позиции с расхождением появятся здесь</div>
+          </div>
+          <div class="cart-wrapper" id="invCartContainer" style="display: none;">
+            <div class="cart-items-scroll" id="invCartItemsList" style="max-height: 430px;"></div>
+            <div class="cart-footer-actions">
+              <button type="button" class="btn-cart-clear" onclick="promptClearInvQueue()">✕ Очистить</button>
+              <button type="button" class="btn-cart-submit" id="btnSubmitInvQueue" onclick="submitInvQueue()">Провести (<span id="invSubmitCount">0</span>)</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div> <!-- /opsInventoryView -->
+  </div> <!-- /viewOperations -->
+
+  <!-- Парящая плашка сумм мультиселекта (появляется при выборе строк) -->
+  <div class="selection-floating-bar" id="opsFloatingBar">
+    <div class="sel-stat-item"><span class="sel-stat-lbl">Выбрано</span><span class="sel-stat-val" id="selCountVal">0 строк</span></div>
+    <div style="width: 1px; height: 24px; background: rgba(255,255,255,0.12);"></div>
+    <div class="sel-stat-item"><span class="sel-stat-lbl">Сумма (по модулю)</span><span class="sel-stat-val"><b id="selSumTotalVal">0</b> шт.</span></div>
+    <div style="width: 1px; height: 24px; background: rgba(255,255,255,0.12);"></div>
+    <div class="sel-stat-item"><span class="sel-stat-lbl" style="color: #6ee7b7;">Приход</span><span class="sel-stat-val" id="selSumIncomeVal" style="color: #34d399;">+0 шт.</span></div>
+    <div style="width: 1px; height: 24px; background: rgba(255,255,255,0.12);"></div>
+    <div class="sel-stat-item"><span class="sel-stat-lbl" style="color: #fda4af;">Расход</span><span class="sel-stat-val" id="selSumExpenseVal" style="color: #fda4af;">-0 шт.</span></div>
+    <div class="sel-actions-group">
+      <button type="button" class="btn-cluster-selection" id="btnSelectCluster" onclick="selectAllClusterRows()">Выделить весь кластер</button>
+      <button type="button" class="btn-storno-selection" id="btnStornoSelected" onclick="openStornoModal()">↺ Сторнировать</button>
+      <button type="button" class="btn-reset-selection" onclick="resetOpsSelection()">Сбросить выбор</button>
+    </div>
+  </div>
+
+  <!-- РАЗДЕЛ 2: ПЛАН ПРОИЗВОДСТВА (MRP) -->
+<div id="viewPlanner" style="display: none;">
+  <!-- Сводные карточки производственных показателей -->
+  <div class="planner-stats-grid">
+    <div class="planner-stat-card">
+      <div class="planner-stat-head"><span class="planner-stat-lbl">Дефицит прямых отгрузок</span><span class="planner-badge blue" id="plannerKpiDirectOrdersCount">0 заказов</span></div>
+      <div class="planner-stat-val" id="plannerKpiDirectVal" style="color: #38bdf8;">0 шт.</div>
+      <div class="planner-stat-sub">По графику прямых отгрузок (склад ЦС)</div>
+    </div>
+    <div class="planner-stat-card">
+      <div class="planner-stat-head"><span class="planner-stat-lbl">Дефицит канала FBS</span><span class="planner-badge red" id="plannerKpiFbsPalletsCount">0 палл.</span></div>
+      <div class="planner-stat-val" id="plannerKpiFbsVal" style="color: #fda4af;">0 шт.</div>
+      <div class="planner-stat-sub">Округление вверх до целых паллет</div>
+    </div>
+    <div class="planner-stat-card">
+      <div class="planner-stat-head"><span class="planner-stat-lbl">Итого к выпуску ГП (собств.)</span><span class="planner-badge emerald" id="plannerKpiTotalPalletsCount">0 палл.</span></div>
+      <div class="planner-stat-val" id="plannerKpiTotalVal" style="color: #34d399;">0 шт.</div>
+      <div class="planner-stat-sub">Кратность: ГП — 100 шт./палл., Наборы — 50 шт./палл.</div>
+    </div>
+  </div>
+  <!-- Панель управления разделами плана -->
+  <div class="planner-toolbar-bar">
+    <span style="font-size: 11px; color: var(--text-muted); font-weight: 600;">Последовательность: 1. Прямые отгрузки ➔ 2. Канал FBS ➔ 3. ГП Агроконтинент-52 ➔ 4. Итого ГП (собств.) ➔ 5. Наборы ➔ 6. Сырье и тара BOM</span>
+    <div style="display: flex; align-items: center; gap: 12px;">
+      <span class="planner-toolbar-link" onclick="toggleAllPlannerSections()">Развернуть / Свернуть все разделы</span>
+      <button type="button" class="btn-action-pill" onclick="loadDemandCalculations()" title="Обновить расчет потребности"><span>Рассчитать потребность</span></button>
+    </div>
+  </div>
+  <!-- Основной контейнер аккордеонов плана -->
+  <div class="planner-card-wrapper">
+    <div class="planner-scroll-box" id="plannerContentContainer">
+      <div style="text-align: center; color: var(--text-muted); padding: 50px 0; font-size: 12px;">Выберите период в верхней панели и нажмите <b>«Рассчитать потребность»</b></div>
+    </div>
+  </div>
+  <!-- Подвал производственного раздела с тремя кнопками выгрузки отчетов -->
+  <div class="planner-footer-bar">
+    <div style="color: var(--text-muted); font-size: 10.5px;">* Норматив расчета: канал FBS рассчитывается по динамическому прогнозу (WMA 7/23 дн. + тренд WB) с округлением вверх до целого паллета.</div>
+    <div class="planner-actions-group">
+      <button type="button" class="btn-doc btn-doc-prod" id="btnDownloadProd" disabled onclick="downloadPlannerPdf('production')">Задание на производство</button>
+      <button type="button" class="btn-doc btn-doc-supply" id="btnDownloadSupply" disabled onclick="downloadPlannerPdf('supply')">Ведомость снабжения</button>
+      <button type="button" class="btn-doc btn-doc-full" id="btnDownloadFull" disabled onclick="downloadPlannerPdf('full')">Сводный отчет директора</button>
+    </div>
+  </div>
+</div> <!-- /viewPlanner -->
+
+  <!-- РАЗДЕЛ 2.1: СНАБЖЕНИЕ (ОМТО) -->
+  <div id="viewSupply" style="display: none;">
+    <!-- 3 карточки KPI -->
+    <div class="planner-stats-grid">
+      <div class="planner-stat-card">
+        <div class="planner-stat-head"><span class="planner-stat-lbl">Ниже точки заказа (ROP)</span><span class="planner-badge red" id="supKpiCritBadge">0 крит.</span></div>
+        <div class="planner-stat-val" id="supKpiOrderCount" style="color: #fda4af;">0 поз.</div>
+        <div class="planner-stat-sub">Требуют размещения заказа поставщикам</div>
+      </div>
+      <div class="planner-stat-card">
+        <div class="planner-stat-head"><span class="planner-stat-lbl">Рекомендуемый бюджет</span><span class="planner-badge blue">MOQ + шаг</span></div>
+        <div class="planner-stat-val" id="supKpiBudgetVal" style="color: #38bdf8;">0 ₽</div>
+        <div class="planner-stat-sub">По ценам из «Параметров снабжения»</div>
+      </div>
+      <div class="planner-stat-card">
+        <div class="planner-stat-head"><span class="planner-stat-lbl">Заказов в пути</span><span class="planner-badge emerald" id="supKpiTransitSkus">0 позиций</span></div>
+        <div class="planner-stat-val" id="supKpiActiveOrders" style="color: #34d399;">0</div>
+        <div class="planner-stat-sub">Ожидаются к приёмке на Центральный склад</div>
+      </div>
+    </div>
+
+    <!-- Подслайдер разделов Снабжения + Горизонт планирования + кнопка обновления -->
+    <!-- Подслайдер разделов Снабжения + кнопка обновления -->
+    <div class="ops-subnav-bar sup-top-bar">
+      <div class="sup-top-row-main">
+        <div class="spring-slider-track" id="supSubNavContainer">
+          <div class="spring-slider-glider" id="supSubNavGlider"></div>
+          <button type="button" class="spring-btn active" onclick="switchSupplySubMode('matrix', this)">Матрица потребности (ROP)</button>
+          <button type="button" class="spring-btn" onclick="switchSupplySubMode('orders', this)">Заказы в пути (<span id="supTabOrdersCount">0</span>)</button>
+        </div>
+        <button type="button" class="btn-refresh-ops" id="btnRefreshSupply" onclick="loadSupplyDashboard(true)" title="Пересчитать матрицу снабжения"><span class="refresh-icon">↻</span><span class="ops-refresh-lbl">Обновить</span></button>
+      </div>
+    </div>
+
+    <!-- ПОДРЕЖИМ 1: МАТРИЦА ПОТРЕБНОСТИ И КОРЗИНА ЗАКАЗА -->
+    <div id="supMatrixView">
+      <div class="supply-layout">
+        <!-- Левая часть (2/3): Светофор и фильтры -->
+        <div class="planner-card-wrapper" style="margin-bottom: 0;">
+          <div class="sup-filter-toolbar">
+            <div class="spring-slider-track" id="supStatusFilterTrack">
+              <div class="spring-slider-glider" id="supStatusFilterGlider"></div>
+              <button type="button" class="spring-btn active" onclick="setSupplyStatusFilter('ALL', this)">Все</button>
+              <button type="button" class="spring-btn" onclick="setSupplyStatusFilter('NEED', this)">К заказу</button>
+              <button type="button" class="spring-btn" onclick="setSupplyStatusFilter('TRANSIT', this)">В пути</button>
+              <button type="button" class="spring-btn" onclick="setSupplyStatusFilter('OK', this)">В норме</button>
+            </div>
+            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+              <select id="supSupplierFilter" class="log-select" style="width: 170px; padding: 5px 8px;" onchange="renderSupplyMatrix()">
+                <option value="ALL">Все поставщики</option>
+              </select>
+              <input type="text" id="supSearchInput" class="ctr-search-input" style="width: 165px;" placeholder="Поиск материала..." oninput="renderSupplyMatrix()">
+            </div>
+          </div>
+
+          <div class="sup-table-scroll">
+            <table class="mrp-table" id="supMatrixTable" style="margin-bottom: 0;">
+              <thead>
+                <tr>
+                  <th>Материал / Поставщик</th>
+                  <th style="width: 65px; text-align: center;">ABC/XYZ</th>
+                  <th style="width: 110px; text-align: right;">ЦС / В пути</th>
+                  <th style="width: 85px; text-align: right;">Расход/сут</th>
+                  <th style="width: 80px; text-align: center;">Запас</th>
+                  <th style="width: 75px; text-align: right;">ROP</th>
+                  <th style="width: 105px; text-align: right;">Рек. заказ</th>
+                  <th style="width: 85px; text-align: center;">В заказ</th>
+                </tr>
+              </thead>
+              <tbody id="supMatrixBody">
+                <tr><td colspan="8" style="text-align: center; color: var(--text-muted); padding: 35px;">Загрузка матрицы снабжения...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Правая часть (1/3): Корзина заказа поставщикам -->
+        <div class="terminal-col terminal-cart-col">
+          <div class="col-header-bar">
+            <span class="kpi-lbl">КОРЗИНА ЗАКАЗА ПОСТАВЩИКАМ</span>
+            <span class="tree-counter-pill" id="supCartBadge">0 поз.</span>
+          </div>
+
+          <div class="terminal-placeholder-box" id="supCartEmptyState" style="min-height: 360px; padding: 20px;">
+            <div style="font-weight: 700; color: #94a3b8; font-size: 11.5px;">Корзина закупки пуста</div>
+            <div style="font-size: 10px; color: var(--text-muted); margin-top: 4px; line-height: 1.35;">
+              Нажмите «+ Заказ» в таблице слева или добавьте сразу все позиции ниже точки заказа (ROP)
+            </div>
+            <button type="button" class="btn-log-submit" style="margin-top: 14px;" onclick="addAllNeedToSupplyCart()">+ Добавить весь дефицит ROP</button>
+          </div>
+
+          <div class="cart-wrapper" id="supCartContainer" style="display: none;">
+            <div class="cart-items-scroll" id="supCartItemsList" style="max-height: 410px;"></div>
+            <div style="margin-top: 6px;">
+              <input type="text" id="supOrderNoteInput" class="terminal-input-text" placeholder="Примечание к заказу (счет, комментарий)...">
+            </div>
+            <div style="display: flex; justify-content: space-between; align-items: center; font-size: 11px; color: var(--text-muted); padding-top: 6px;">
+              <span>Итого по корзине:</span>
+              <div style="text-align: right;">
+                <b id="supCartTotalSum" style="color: #38bdf8; font-size: 13px;">0 ₽</b>
+                <div id="supCartLogisticsMeta" style="font-size: 10px; color: #94a3b8;"></div>
+              </div>
+            </div>
+            <div class="cart-footer-actions">
+              <button type="button" class="btn-cart-clear" onclick="clearSupplyCart()">✕ Очистить</button>
+              <button type="button" class="btn-cart-submit" id="btnSubmitSupplyCart" onclick="submitSupplyCartOrder()">Оформить заказ (<span id="supCartSubmitCount">0</span>)</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div> <!-- /supMatrixView -->
+
+    <!-- ПОДРЕЖИМ 2: РЕЕСТР ЗАКАЗОВ «В ПУТИ» -->
+    <div id="supOrdersView" style="display: none;">
+      <div class="planner-card-wrapper">
+        <div class="col-header-bar">
+          <span class="kpi-lbl">РЕЕСТР ЗАКАЗОВ ПОСТАВЩИКАМ</span>
+          <span class="tree-counter-pill" id="supOrdersTotalBadge">0 записей</span>
+        </div>
+        <div class="sup-table-scroll">
+          <table class="mrp-table" id="supOrdersTable" style="margin-bottom: 0;">
+            <thead>
+              <tr>
+                <th style="width: 130px;">ID заказа</th>
+                <th style="width: 90px; text-align: center;">Дата</th>
+                <th style="width: 150px;">Поставщик</th>
+                <th>Материал</th>
+                <th style="width: 95px; text-align: right;">Кол-во</th>
+                <th style="width: 95px; text-align: center;">План. дата</th>
+                <th style="width: 95px; text-align: center;">Статус</th>
+                <th style="width: 150px; text-align: center;">Управление</th>
+              </tr>
+            </thead>
+            <tbody id="supOrdersBody">
+              <tr><td colspan="8" style="text-align: center; color: var(--text-muted); padding: 35px;">Загрузка заказов...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div> <!-- /supOrdersView -->
+  </div> <!-- /viewSupply -->
+
+  <!-- РАЗДЕЛ 3: СБОРКА FBS (ТЕРМИНАЛ) -->
+  <div id="viewFbsTerminal" style="display: none;">
+    <div class="fbs-workspace-layout">
+      <!-- ЛЕВАЯ КОЛОНКА (2/3): СОЗДАНИЕ И РЕЕСТР ПОСТАВОК -->
+      <div class="fbs-main-col">
+        <!-- 1. Блок «Создать новую поставку» -->
+        <div class="create-accordion-box" id="createAccordionBox">
+          <div class="create-bar-trigger" onclick="toggleCreateDrawer()">
+            <div class="create-bar-left"><div class="create-title">Создать новую поставку FBS</div></div>
+            <button type="button" class="btn-create-toggle" id="btnCreateToggle">Новая поставка</button>
+          </div>
+          <div class="create-drawer-body">
+            <div class="create-inputs-row">
+              <div class="form-group" style="flex: 1; min-width: 220px;">
+                <label>QR-код поставки (WB-GI-...)</label>
+                <div style="display:flex; gap:6px;">
+                  <input type="text" id="orderQrInput" placeholder="WB-GI-00000000" style="flex:1;">
+                  <button type="button" class="btn-action" onclick="pasteQrFromClipboard()" title="Вставить из буфера обмена">Вставить</button>
+                </div>
+              </div>
+              <div style="align-self: flex-end; margin-bottom: 1px;">
+                <button type="button" class="btn-action btn-upload-pdf" onclick="onUploadPdfClick()">Заполнить из PDF</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 2. Рабочая область: Split-View (Создание слева + Реестр справа) -->
+        <div class="workspace-split-wrapper">
+          <!-- Левая выдвижная панель: Создаваемая поставка -->
+          <div class="new-shipment-drawer" id="newShipmentDrawer">
+            <div class="drawer-header">
+              <div class="drawer-header-left">
+                <span class="drawer-qr" id="drawerQrBadge">WB-GI-...</span>
+                <div class="drawer-totals-box">
+                  <span class="drawer-total-qty" id="drawerTotalQtyVal">0 шт.</span>
+                  <span class="drawer-total-skus" id="drawerTotalSkusVal">(0 SKU)</span>
+                </div>
+              </div>
+              <div class="drawer-header-actions">
+                <button type="button" class="btn-drawer-cancel" onclick="cancelNewShipmentDrawer()">Отменить</button>
+                <button type="button" class="btn-add-main" onclick="submitNewShipmentFromDrawer()">Добавить</button>
+              </div>
+            </div>
+            <div class="drawer-items-list" id="drawerItemsList"></div>
+          </div>
+
+          <!-- Реестр существующих поставок за выбранную дату -->
+          <div class="main-registry-container" id="mainRegistryContainer">
+            <div class="empty-state"><div style="font-weight: 700; color: #94a3b8; font-size: 13px;">Загрузка поставок FBS...</div></div>
+          </div>
+        </div>
+      </div> <!-- /fbs-main-col -->
+
+      <!-- ПРАВАЯ КОЛОНКА (1/3): СВОДКА СБОРКИ FBS ПО АРТИКУЛАМ -->
+      <div class="fbs-summary-col">
+        <div class="fbs-summary-card">
+          <div class="fbs-summary-kpi-block">
+            <span class="kpi-lbl">СВОДКА СБОРКИ FBS</span>
+            <div class="fbs-summary-kpi-right">
+              <div class="fbs-summary-kpi-val" id="fbsSummaryKpiTotal"><b id="fbsSummaryFactVal">0</b> / <span id="fbsSummaryPlanVal">0</span> шт.</div>
+              <span class="fbs-summary-pct-badge" id="fbsSummaryPctBadge">0%</span>
+            </div>
+          </div>
+          <div class="fbs-summary-scroll" id="fbsSummarySkusContainer">
+            <div style="text-align: center; color: var(--text-muted); padding: 30px 0; font-size: 11px;">Загрузка позиций...</div>
+          </div>
+        </div>
+      </div> <!-- /fbs-summary-col -->
+    </div> <!-- /fbs-workspace-layout -->
+  </div> <!-- /viewFbsTerminal -->
+
+  <!-- РАЗДЕЛ 4: ЛОГИСТИКА И РЕЙСЫ -->
+  <div id="viewLogistics" style="display: none;">
+    <!-- Панель переключателя подрежимов логистики -->
+    <div class="ops-subnav-bar" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap;">
+      <div class="spring-slider-track" id="logSubNavContainer">
+        <div class="spring-slider-glider" id="logSubNavGlider"></div>
+        <button type="button" class="spring-btn active" onclick="switchLogSubMode('order', this)">Заявка на перевозку</button>
+        <button type="button" class="spring-btn" onclick="switchLogSubMode('schedule', this)">График прямых отгрузок</button>
+        <button type="button" class="spring-btn" onclick="switchLogSubMode('contractors', this)">Контрагенты</button>
+      </div>
+    </div>
+
+    <!-- ПОДРЕЖИМ 1: ЗАЯВКА НА ПЕРЕВОЗКУ И РЕЕСТР РЕЙСОВ -->
+    <div id="logOrderView">
+      <div class="logistics-layout">
+        <!-- ЛЕВАЯ КОЛОНКА (2/3): ФОРМА ЗАЯВКИ НА ПЕРЕВОЗКУ -->
+        <div class="logistics-form-col">
+          <!-- 1. Параметры заявки -->
+          <div class="log-card">
+            <div class="log-card-title">1. Параметры заявки</div>
+            <div class="log-grid log-grid-3">
+              <div class="log-field-group">
+                <label class="log-field-lbl"><span>Номер заявки <span class="log-req">*</span></span></label>
+                <input type="number" id="logOrderNumber" class="log-input" min="1">
+              </div>
+              <div class="log-field-group">
+                <label class="log-field-lbl"><span>Дата заявки <span class="log-req">*</span></span></label>
+                <input type="date" id="logOrderDate" class="log-input">
+              </div>
+              <div class="log-field-group">
+                <label class="log-field-lbl"><span>Назначение рейса <span class="log-req">*</span></span></label>
+                <div class="spring-slider-track" id="logDestTrack" style="width: 100%;">
+                  <div class="spring-slider-glider wb-purple" id="logDestGlider"></div>
+                  <button type="button" class="spring-btn active" id="btnLogDestFbs" style="flex:1;" onclick="setLogDestination('FBS')">FBS</button>
+                  <button type="button" class="spring-btn" id="btnLogDestSupply" style="flex:1;" onclick="setLogDestination('Нужды снабжения')">Снабжение</button>
+                </div>
+                <input type="hidden" id="logDestination" value="FBS">
+              </div>
+            </div>
+          </div>
+
+          <!-- 2. Перевозчик и водитель -->
+          <div class="log-card">
+            <div class="log-card-title">2. Транспортная компания и водитель</div>
+            <div class="log-grid log-grid-2">
+              <div class="log-field-group">
+                <label class="log-field-lbl"><span>Перевозчик (ТК) <span class="log-req">*</span></span></label>
+                <select id="logCarrierSelect" class="log-select" onchange="onLogCarrierChange()">
+                  <option value="">-- Выберите перевозчика --</option>
+                </select>
+              </div>
+              <div class="log-field-group">
+                <label class="log-field-lbl"><span>Водитель <span class="log-req">*</span></span></label>
+                <select id="logDriverSelect" class="log-select" onchange="onLogDriverChange()">
+                  <option value="">-- Сначала выберите перевозчика --</option>
+                </select>
+              </div>
+            </div>
+            <div class="log-grid log-grid-3" style="margin-top: 10px;">
+              <div class="log-field-group">
+                <label class="log-field-lbl">Телефон водителя</label>
+                <input type="text" id="logDriverPhone" class="log-input" placeholder="+7...">
+              </div>
+              <div class="log-field-group">
+                <label class="log-field-lbl">Автомобиль (Марка / Госномер)</label>
+                <input type="text" id="logDriverVehicle" class="log-input" placeholder="Марка, госномер">
+              </div>
+              <div class="log-field-group">
+                <label class="log-field-lbl">Паспортные данные водителя</label>
+                <input type="text" id="logDriverPassport" class="log-input" placeholder="Серия, номер, кем выдан...">
+              </div>
+            </div>
+          </div>
+
+          <!-- 3. Маршрут и график движения -->
+          <div class="log-card">
+            <div class="log-card-title">3. Маршрут и график движения</div>
+            <div id="logShipperRow" class="log-grid" style="display: none; margin-bottom: 10px;">
+              <div class="log-field-group">
+                <label class="log-field-lbl"><span>Грузоотправитель (Поставщик) <span class="log-req">*</span></span></label>
+                <select id="logSupplierSelect" class="log-select" onchange="onLogSupplierChange()">
+                  <option value="">-- Выберите поставщика --</option>
+                </select>
+              </div>
+            </div>
+            <div class="log-grid log-grid-2" style="margin-bottom: 10px;">
+              <div class="log-field-group">
+                <label class="log-field-lbl"><span>Адрес погрузки</span><span class="log-auto-badge" id="logLoadingBadge">Авто: Альтернатива</span></label>
+                <textarea id="logLoadingAddress" class="log-textarea"></textarea>
+              </div>
+              <div class="log-field-group">
+                <label class="log-field-lbl">График погрузки</label>
+                <div class="log-schedule-box">
+                  <div class="log-schedule-row"><span class="log-schedule-lbl">Дата:</span><input type="date" id="logLoadingDate" class="log-input" onchange="onLogLoadingDateChange()"></div>
+                  <div class="log-schedule-row">
+                    <span class="log-schedule-lbl">Время:</span>
+                    <div class="log-time-grid">
+                      <select id="logLoadingHour" class="log-select"></select>
+                      <span style="font-weight:700; color:var(--text-muted);">:</span>
+                      <select id="logLoadingMinute" class="log-select"></select>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="log-grid log-grid-2">
+              <div class="log-field-group">
+                <label class="log-field-lbl"><span>Адрес выгрузки</span><span class="log-auto-badge" id="logUnloadingBadge">Авто: Склад FBS</span></label>
+                <textarea id="logUnloadingAddress" class="log-textarea"></textarea>
+              </div>
+              <div class="log-field-group">
+                <label class="log-field-lbl">График выгрузки</label>
+                <div class="log-schedule-box">
+                  <div class="log-schedule-row"><span class="log-schedule-lbl">Дата:</span><input type="date" id="logUnloadingDate" class="log-input"></div>
+                  <div class="log-schedule-row">
+                    <span class="log-schedule-lbl">Время:</span>
+                    <div class="log-time-grid">
+                      <select id="logUnloadingHour" class="log-select"></select>
+                      <span style="font-weight:700; color:var(--text-muted);">:</span>
+                      <select id="logUnloadingMinute" class="log-select"></select>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 4. Параметры груза и ставка -->
+          <div class="log-card">
+            <div class="log-card-title">4. Параметры груза и ставка</div>
+            <div class="log-grid log-grid-3">
+              <div class="log-field-group">
+                <label class="log-field-lbl"><span>Груз <span class="log-req">*</span></span></label>
+                <input type="text" id="logCargo" class="log-input" value="Бытовая химия">
+              </div>
+              <div class="log-field-group">
+                <label class="log-field-lbl"><span>Кол-во паллет <span class="log-req">*</span></span></label>
+                <input type="number" id="logPallets" class="log-input" min="1" max="40" placeholder="15" oninput="recalcLogCommercials()">
+              </div>
+              <div class="log-field-group">
+                <label class="log-field-lbl" id="logWeightLbl">Вес, т (расчет 0.495т)</label>
+                <input type="text" id="logWeight" class="log-input" placeholder="7.43">
+              </div>
+            </div>
+            <div class="log-grid log-grid-2" style="margin-top: 10px; align-items: end;">
+              <div class="log-field-group">
+                <label class="log-field-lbl" id="logRateLbl"><span>Ставка, руб. (мин 10 000) <span class="log-req">*</span></span></label>
+                <input type="text" id="logRate" class="log-input" placeholder="10000">
+              </div>
+              <div class="log-field-group">
+                <label class="log-field-lbl">НДС</label>
+                <div class="spring-slider-track" id="logVatTrack" style="width: 100%;">
+                  <div class="spring-slider-glider" id="logVatGlider"></div>
+                  <button type="button" class="spring-btn active" id="btnLogVatNo" style="flex:1;" onclick="setLogVatType('без НДС')">без НДС</button>
+                  <button type="button" class="spring-btn" id="btnLogVatYes" style="flex:1;" onclick="setLogVatType('с НДС')">с НДС</button>
+                </div>
+                <input type="hidden" id="logVatType" value="без НДС">
+              </div>
+            </div>
+            <div class="log-field-group" style="margin-top: 10px;">
+              <label class="log-field-lbl">Особые условия перевозки</label>
+              <textarea id="logSpecialConditions" class="log-textarea" style="min-height: 44px;">Штраф за срыв погрузки в размере ставки перевозки</textarea>
+            </div>
+          </div>
+
+          <div class="log-actions-bar">
+            <button type="button" class="btn-log-pdf" onclick="handleLogDownloadPdf()">Скачать Заявку (PDF)</button>
+            <button type="button" class="btn-log-submit" id="btnLogRegister" onclick="handleLogRegisterOrder()">Зарегистрировать рейс</button>
+          </div>
+        </div>
+
+        <!-- ПРАВАЯ КОЛОНКА (1/3): РЕЕСТР РЕЙСОВ -->
+        <div class="log-card">
+          <div class="fbs-summary-kpi-block">
+            <span class="kpi-lbl">РЕЕСТР РЕЙСОВ ЗА ПЕРИОД</span>
+            <div class="fbs-summary-kpi-right">
+              <span class="fbs-summary-kpi-val" id="logTripsTotalRate">0 ₽</span>
+              <span class="fbs-summary-pct-badge" id="logTripsCountBadge">0 рейсов</span>
+            </div>
+          </div>
+          <div class="log-trips-scroll" id="logTripsContainer" style="margin-top: 10px;">
+            <div style="text-align: center; color: var(--text-muted); padding: 40px 0; font-size: 11px;">Загрузка рейсов...</div>
+          </div>
+        </div>
+      </div>
+    </div> <!-- /logOrderView -->
+
+    <!-- ПОДРЕЖИМ 2: ГРАФИК ПРЯМЫХ ОТГРУЗОК -->
+    <div id="logScheduleView" style="display: none;">
+      <div class="planner-card-wrapper">
+        <div class="ds-toolbar-card">
+          <div class="ds-summary-pills">
+            <div class="spring-slider-track" id="dsFilterTrack">
+              <div class="spring-slider-glider" id="dsFilterGlider"></div>
+              <button type="button" class="spring-btn active" onclick="setDirectScheduleFilter('planned', this)">Только плановые</button>
+              <button type="button" class="spring-btn" onclick="setDirectScheduleFilter('period', this)">Все за период</button>
+            </div>
+            <span class="planner-badge blue" id="dsTotalUnitsPill">0 шт.</span>
+            <span class="planner-badge emerald" id="dsTotalPalletsPill">0 палл.</span>
+          </div>
+          <button type="button" class="btn-log-submit" onclick="openDirectShipmentModal()">+ Добавить отгрузку</button>
+        </div>
+
+        <div class="ds-group-list" id="dsScheduleGroupsContainer">
+          <div style="text-align: center; color: var(--text-muted); padding: 35px;">Загрузка графика...</div>
+        </div>
+      </div>
+    </div> <!-- /logScheduleView -->
+    <!-- ПОДРЕЖИМ 3: СПРАВОЧНИК КОНТРАГЕНТОВ -->
+    <div id="logContractorsView" style="display: none;">
+      <div class="planner-card-wrapper">
+        <div class="ctr-toolbar">
+          <div class="spring-slider-track" id="ctrRoleFilterTrack">
+            <div class="spring-slider-glider" id="ctrRoleFilterGlider"></div>
+            <button type="button" class="spring-btn active" onclick="setContractorRoleFilter('ALL', this)">Все</button>
+            <button type="button" class="spring-btn" onclick="setContractorRoleFilter('Перевозчик', this)">Перевозчики</button>
+            <button type="button" class="spring-btn" onclick="setContractorRoleFilter('Водитель', this)">Водители</button>
+            <button type="button" class="spring-btn" onclick="setContractorRoleFilter('Поставщик', this)">Поставщики</button>
+            <button type="button" class="spring-btn" onclick="setContractorRoleFilter('Клиент', this)">Клиенты</button>
+            <button type="button" class="spring-btn" onclick="setContractorRoleFilter('Сотрудник', this)">Персонал</button>
+          </div>
+          <div class="ctr-toolbar-right">
+            <input type="text" id="ctrSearchInput" class="ctr-search-input" placeholder="Поиск по имени, ИНН, телефону, адресу..." oninput="onContractorSearchInput(this.value)">
+            <button type="button" class="btn-log-submit" onclick="openContractorModal('')">+ Добавить контрагента</button>
+          </div>
+        </div>
+
+        <div class="ctr-table-scroll">
+          <table class="mrp-table" id="ctrTable" style="margin-bottom: 0;">
+            <thead>
+              <tr>
+                <th style="width: 80px;">ID</th>
+                <th style="width: 115px;">Роль</th>
+                <th>Наименование / ФИО</th>
+                <th style="width: 170px;">Контакты</th>
+                <th>Адрес склада / Детали</th>
+                <th style="width: 85px; text-align: center;">Статус</th>
+                <th style="width: 90px; text-align: center;">Действие</th>
+              </tr>
+            </thead>
+            <tbody id="ctrTableBody">
+              <tr><td colspan="7" style="text-align: center; color: var(--text-muted); padding: 35px;">Загрузка справочника...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div> <!-- /logContractorsView -->
+  </div> <!-- /viewLogistics -->
+
+  <!-- РАЗДЕЛ 5: ОТЧЁТЫ И АКТЫ -->
+  <div id="viewReports" style="display: none;">
+    <!-- Панель переключателя отчётов -->
+    <div class="ops-subnav-bar" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap;">
+      <div class="spring-slider-track" id="reportsSubNavContainer">
+        <div class="spring-slider-glider" id="reportsSubNavGlider"></div>
+        <button type="button" class="spring-btn active" onclick="switchReportSubMode('fbs_act', this)">Акт FBS (Бухгалтерия)</button>
+        <button type="button" class="spring-btn" onclick="switchReportSubMode('gp_act', this)">Акт выпуска ГП</button>
+        <button type="button" class="spring-btn" onclick="switchReportSubMode('mk_report', this)">Отчёт МК (с фото)</button>
+      </div>
+      <button type="button" class="btn-refresh-ops" id="btnRefreshReport" onclick="loadActiveReport()" title="Пересчитать отчёт за выбранный период">
+        <span class="refresh-icon">↻</span><span>Сформировать</span>
+      </button>
+    </div>
+
+    <!-- 1. АКТ FBS (БУХГАЛТЕРИЯ И ЛОГИСТИКА) -->
+    <div id="repFbsActView">
+      <div class="rep-kpi-grid-4">
+        <div class="planner-stat-card">
+          <div class="planner-stat-head"><span class="planner-stat-lbl">Всего отгружено (Факт)</span></div>
+          <div class="planner-stat-val" id="repFbsUnits" style="color: #38bdf8;">0 шт.</div>
+        </div>
+        <div class="planner-stat-card">
+          <div class="planner-stat-head"><span class="planner-stat-lbl">Отгружено паллет (FBS)</span></div>
+          <div class="planner-stat-val" id="repFbsPallets" style="color: #60a5fa;">0 палл.</div>
+        </div>
+        <div class="planner-stat-card">
+          <div class="planner-stat-head"><span class="planner-stat-lbl">Артикулов в выборке</span></div>
+          <div class="planner-stat-val" id="repFbsSkus">0 поз.</div>
+        </div>
+        <div class="planner-stat-card">
+          <div class="planner-stat-head"><span class="planner-stat-lbl">Дней / Поставок WB</span></div>
+          <div class="planner-stat-val" id="repFbsDays">0 дн. / 0 QR</div>
+        </div>
+      </div>
+
+      <div class="planner-card-wrapper">
+        <div class="col-header-bar">
+          <span class="kpi-lbl">1. Сводная ведомость отгрузок по артикулам</span>
+          <span class="tree-counter-pill" id="repFbsPeriodBadge">—</span>
+        </div>
+        <div class="rep-scroll-box" style="max-height: 270px; margin-bottom: 14px;">
+          <table class="mrp-table">
+            <thead>
+              <tr>
+                <th style="width: 35px; text-align: center;">№</th>
+                <th>Артикул продукции</th>
+                <th style="width: 120px; text-align: right;">Всего, шт.</th>
+                <th style="width: 120px; text-align: right;">Ср./сутки</th>
+                <th style="width: 100px; text-align: right;">Доля (%)</th>
+              </tr>
+            </thead>
+            <tbody id="repFbsSummaryBody">
+              <tr><td colspan="5" style="text-align: center; color: var(--text-muted); padding: 25px;">Загрузка данных...</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="col-header-bar">
+          <span class="kpi-lbl">2. Детализация фактических отгрузок по дням (рейсы FBS и водители)</span>
+        </div>
+        <div class="rep-scroll-box" id="repFbsDaysContainer" style="max-height: 300px;"></div>
+
+        <div class="rep-footer-bar">
+          <span style="font-size: 11px; color: var(--text-muted);">Бухгалтерский и логистический реестр-акт отгрузки товаров FBS</span>
+          <button type="button" class="btn-log-submit" id="btnExportFbsActPdf" disabled onclick="exportFbsActPdf()">Скачать PDF-Акт</button>
+        </div>
+      </div>
+    </div> <!-- /repFbsActView -->
+
+    <!-- 2. АКТ ВЫПУСКА ГП -->
+    <div id="repGpActView" style="display: none;">
+      <div class="planner-stats-grid">
+        <div class="planner-stat-card">
+          <div class="planner-stat-head"><span class="planner-stat-lbl">Номенклатурных позиций</span></div>
+          <div class="planner-stat-val" id="repGpSkus" style="color: #60a5fa;">0</div>
+        </div>
+        <div class="planner-stat-card">
+          <div class="planner-stat-head"><span class="planner-stat-lbl">Выпущено на склад</span></div>
+          <div class="planner-stat-val" id="repGpQty" style="color: #34d399;">0 шт.</div>
+        </div>
+        <div class="planner-stat-card">
+          <div class="planner-stat-head"><span class="planner-stat-lbl">Партий оприходования</span></div>
+          <div class="planner-stat-val" id="repGpBatches">0</div>
+        </div>
+      </div>
+
+      <div class="planner-card-wrapper">
+        <div class="col-header-bar">
+          <span class="kpi-lbl">Акт сдачи-приёмки выпуска готовой продукции (ГП)</span>
+        </div>
+        <div class="rep-scroll-box">
+          <table class="mrp-table">
+            <thead>
+              <tr>
+                <th style="width: 35px; text-align: center;">№</th>
+                <th style="width: 140px;">Артикул</th>
+                <th>Наименование продукции</th>
+                <th style="width: 75px; text-align: center;">Объём</th>
+                <th style="width: 115px; text-align: center;">Баркод WB</th>
+                <th style="width: 105px; text-align: center;">Бренд</th>
+                <th style="width: 100px; text-align: right;">Выпуск, шт.</th>
+              </tr>
+            </thead>
+            <tbody id="repGpTableBody">
+              <tr><td colspan="7" style="text-align: center; color: var(--text-muted); padding: 30px;">Загрузка данных...</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="rep-footer-bar">
+          <span style="font-size: 11px; color: var(--text-muted);">Исключаются корректировки инвентаризации (учитываются только партии TX-)</span>
+          <button type="button" class="btn-log-submit" id="btnExportGpActPdf" disabled onclick="exportGpActPdf()">Скачать Акт PDF</button>
+        </div>
+      </div>
+    </div> <!-- /repGpActView -->
+
+    <!-- 3. ОТЧЁТ ДЛЯ МАРКЕТПЛЕЙС КОНСАЛТИНГ (С ФОТО ПОГРУЗКИ) -->
+    <div id="repMkView" style="display: none;">
+      <input type="file" id="repTruckPhotoInput" accept="image/*" style="display: none;" onchange="handleRepTruckPhoto(this)">
+
+      <div class="rep-photo-bar">
+        <div class="rep-photo-preview">
+          <img id="repTruckPhotoThumb" class="rep-photo-thumb" alt="Фото машины">
+          <div>
+            <div style="font-weight: 700; font-size: 11.5px; color: #93c5fd;">Фотография загруженного автомобиля</div>
+            <div style="font-size: 10.5px; color: var(--text-muted);" id="repPhotoStatusText">Подтверждающее фото рейса (не прикреплено)</div>
+          </div>
+        </div>
+        <div style="display: flex; gap: 6px; align-items: center;">
+          <button type="button" class="btn-action" onclick="document.getElementById('repTruckPhotoInput').click()">Выбрать фото</button>
+          <button type="button" class="btn-cart-clear" id="btnRepRemovePhoto" style="display: none;" onclick="removeRepTruckPhoto()">✕</button>
+        </div>
+      </div>
+
+      <div class="planner-stats-grid">
+        <div class="planner-stat-card">
+          <div class="planner-stat-head"><span class="planner-stat-lbl">Всего отгружено (Факт)</span></div>
+          <div class="planner-stat-val" id="repMkUnits" style="color: #38bdf8;">0 шт.</div>
+          <div class="planner-stat-sub" id="repMkSkus">0 артикулов номенклатуры</div>
+        </div>
+        <div class="planner-stat-card">
+          <div class="planner-stat-head"><span class="planner-stat-lbl">Отгружено паллет (FBS)</span></div>
+          <div class="planner-stat-val" id="repMkPallets" style="color: #60a5fa;">0 палл.</div>
+          <div class="planner-stat-sub" id="repMkDays">0 дней отгрузки</div>
+        </div>
+        <div class="planner-stat-card">
+          <div class="planner-stat-head"><span class="planner-stat-lbl">Поставок WB (QR-кодов)</span></div>
+          <div class="planner-stat-val" id="repMkQrs" style="color: #34d399;">0</div>
+          <div class="planner-stat-sub">Сортировка по кодам поставок</div>
+        </div>
+      </div>
+
+      <div class="planner-card-wrapper">
+        <div class="col-header-bar">
+          <span class="kpi-lbl">Реестр фактических отгрузок по дням и QR-поставкам</span>
+        </div>
+        <div class="rep-scroll-box" id="repMkContentContainer">
+          <div style="text-align: center; color: var(--text-muted); padding: 30px 0;">Загрузка данных...</div>
+        </div>
+        <div class="rep-footer-bar">
+          <span style="font-size: 11px; color: var(--text-muted);">Получатель: <b style="color: #cbd5e1;">alternativa_otchet@marketplace-consulting.ru</b></span>
+          <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+            <button type="button" class="btn-log-pdf" id="btnMkDownloadPdf" disabled onclick="executeMkReportAction('download')">Скачать PDF</button>
+            <button type="button" class="btn-log-submit" id="btnMkSendEmail" disabled onclick="promptMkSendEmail()">Отправить в МК</button>
+          </div>
+        </div>
+      </div>
+    </div> <!-- /repMkView -->
+  </div> <!-- /viewReports -->
+
+  <!-- Подвал -->
+  <div class="footer">
+    <div>Синхронизировано со «Склад WMS» • Актуально на: <span id="dashSyncTime">—</span></div>
+    <button type="button" class="btn-refresh-footer" onclick="refreshDashboard()">🔄 Обновить аналитику</button>
+  </div>
+
+  <script>
+    window.PRELOADED_METRICS = <?!= preloadedData || 'null' ?>;
+  </script>
+  <?!= include('DashboardScripts'); ?>
+</body>
+</html> 
